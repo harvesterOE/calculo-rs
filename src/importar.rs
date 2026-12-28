@@ -11,10 +11,11 @@
 //! Em modo `anonimizar = true` (padrão no servidor MCP para LLMs), omite número CNJ,
 //! nomes de partes e documentos fiscais, preservando todos os dados contábeis.
 use crate::{
-    fechamento::{ItemHonorarioFechamento, ItemMultaFechamento},
+    encargos::{PeriodoAliquotaEmpregador, PeriodoSimples, TipoAliquotaEmpregador},
+    fechamento::{DevedorItem, ItemHonorarioFechamento, ItemMultaFechamento},
     indices::{FaseJuros, TipoJuros},
     motor::Resultado,
-    pjc_export::CAPITAIS_PJECALC,
+    pjc_export::{CAPITAIS_PJECALC, ExcecaoCargaHorariaPjc, FeriasPjc, PeriodoDatasPjc},
 };
 use bigdecimal::BigDecimal;
 use chrono::DateTime;
@@ -96,6 +97,12 @@ pub struct ContratoImportado {
     pub faltas_csv: String,
     #[serde(default = "dia_fechamento_padrao")]
     pub dia_fechamento_mes: u8,
+    #[serde(default)]
+    pub excecoes_carga_horaria: Vec<ExcecaoCargaHorariaPjc>,
+    #[serde(default)]
+    pub excecoes_sabado: Vec<PeriodoDatasPjc>,
+    #[serde(default)]
+    pub ferias_periodos: Vec<FeriasPjc>,
 }
 
 impl Default for ContratoImportado {
@@ -115,6 +122,9 @@ impl Default for ContratoImportado {
             feriados_csv: String::new(),
             faltas_csv: String::new(),
             dia_fechamento_mes: 31,
+            excecoes_carga_horaria: Vec::new(),
+            excecoes_sabado: Vec::new(),
+            ferias_periodos: Vec::new(),
         }
     }
 }
@@ -139,6 +149,8 @@ pub struct AtualizacaoImportada {
     pub fases_indices: Vec<TransicaoIndiceImportada>,
     #[serde(default)]
     pub fases_juros: Vec<FaseJuros>,
+    #[serde(default)]
+    pub excecoes_juros: Vec<PeriodoDatasPjc>,
 }
 
 impl Default for AtualizacaoImportada {
@@ -154,17 +166,50 @@ impl Default for AtualizacaoImportada {
             sem_juros_selic: true,
             fases_indices: Vec::new(),
             fases_juros: Vec::new(),
+            excecoes_juros: Vec::new(),
         }
     }
+}
+
+fn emp_padrao() -> String {
+    "20".into()
+}
+fn rat_padrao() -> String {
+    "3".into()
+}
+fn zero_str_imp() -> String {
+    "0".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncargosImportados {
     pub automatico: bool,
     pub inss_patronal_pct: String,
+    #[serde(default)]
+    pub tipo_aliquota_empregador: TipoAliquotaEmpregador,
+    #[serde(default = "emp_padrao")]
+    pub inss_empresa_pct: String,
+    #[serde(default = "rat_padrao")]
+    pub inss_rat_pct: String,
+    #[serde(default = "zero_str_imp")]
+    pub inss_terceiros_pct: String,
+    #[serde(default)]
+    pub periodos_simples: Vec<PeriodoSimples>,
+    #[serde(default)]
+    pub aliquotas_por_periodos: Vec<PeriodoAliquotaEmpregador>,
+    #[serde(default)]
+    pub apurar_salarios_pagos: bool,
+    #[serde(default)]
+    pub aplicar_lei_11941: bool,
+    #[serde(default)]
+    pub aplicar_multa_lei_11941: bool,
     pub dependentes_irpf: String,
     pub deduzir_inss_irpf: bool,
     pub incluir_juros_irpf: bool,
+    #[serde(default)]
+    pub tributacao_exclusiva_13: bool,
+    #[serde(default)]
+    pub aposentado_maior_65: bool,
     pub meses_rra: String,
 }
 
@@ -173,9 +218,20 @@ impl Default for EncargosImportados {
         Self {
             automatico: true,
             inss_patronal_pct: "23".into(),
+            tipo_aliquota_empregador: TipoAliquotaEmpregador::Fixa,
+            inss_empresa_pct: "20".into(),
+            inss_rat_pct: "3".into(),
+            inss_terceiros_pct: "0".into(),
+            periodos_simples: Vec::new(),
+            aliquotas_por_periodos: Vec::new(),
+            apurar_salarios_pagos: false,
+            aplicar_lei_11941: false,
+            aplicar_multa_lei_11941: false,
             dependentes_irpf: "0".into(),
             deduzir_inss_irpf: true,
             incluir_juros_irpf: false,
+            tributacao_exclusiva_13: false,
+            aposentado_maior_65: false,
             meses_rra: "1".into(),
         }
     }
@@ -484,12 +540,32 @@ struct PjcParseState {
     cur_comb_jur: Option<(String, String)>,
     combs_jur: Vec<(String, String)>,
 
-    // INSS / IRPF / Honorários / Custas
+    // INSS / IRPF / Honorários / Custas / Multas / Faltas / Exceções
+    inss_tipo_emp: String,
     inss_emp: String,
     inss_rat: String,
     inss_terc: String,
+    inss_salarios_pagos: bool,
+    inss_lei_11941: bool,
+    inss_lei_11941_multa: bool,
+    cur_simples: Option<(String, String)>,
+    periodos_simples: Vec<PeriodoSimples>,
+    cur_aliq_per: Option<(String, String, String, String, String)>,
+    aliquotas_por_periodos: Vec<PeriodoAliquotaEmpregador>,
+    cur_ex_juros: Option<(String, String)>,
+    excecoes_juros: Vec<PeriodoDatasPjc>,
+    cur_ex_ch: Option<(String, String, String)>,
+    excecoes_ch: Vec<ExcecaoCargaHorariaPjc>,
+    cur_ex_sab: Option<(String, String)>,
+    excecoes_sab: Vec<PeriodoDatasPjc>,
+    cur_multa: Option<(String, String, String)>,
+    multas: Vec<ItemMultaFechamento>,
+    cur_custa_paga: Option<String>,
+    custas_pagas_reclamado: Vec<String>,
     irpf_juros: Option<bool>,
     irpf_deduz_inss: Option<bool>,
+    irpf_trib_excl: Option<bool>,
+    irpf_apos_65: Option<bool>,
     irpf_deps: String,
     irpf_rra: String,
     honorarios: Vec<RawHon>,
@@ -707,6 +783,29 @@ fn importar_pjc_bytes(bytes: &[u8]) -> Resultado<CalculoImportado> {
                     st.cur_comb_ind = Some((String::new(), String::new()));
                 } else if nome == "CombinacaoDeJuros" {
                     st.cur_comb_jur = Some((String::new(), String::new()));
+                } else if nome == "PeriodoDoINSSComOpcaoSimples" {
+                    st.cur_simples = Some((String::new(), String::new()));
+                } else if nome == "AliquotasDoEmpregadorPorPeriodo" {
+                    st.cur_aliq_per = Some((
+                        String::new(),
+                        String::new(),
+                        "0".into(),
+                        "0".into(),
+                        "0".into(),
+                    ));
+                } else if nome == "ExcecaoDeJurosDaAtualizacao" {
+                    st.cur_ex_juros = Some((String::new(), String::new()));
+                } else if nome == "ExcecaoDaCargaHorariaDoCalculo" {
+                    st.cur_ex_ch = Some((String::new(), String::new(), "220.0".into()));
+                } else if nome == "ExcecaoDoSabadoDoCalculo" {
+                    st.cur_ex_sab = Some((String::new(), String::new()));
+                } else if nome == "Multa" && st.stack.iter().any(|t| t == "multas") {
+                    st.cur_multa =
+                        Some((String::new(), "0.00".into(), "RECLAMANTE_RECLAMADO".into()));
+                } else if nome == "CustaPaga"
+                    && st.stack.iter().any(|t| t == "custasPagasDoReclamado")
+                {
+                    st.cur_custa_paga = Some("0.00".into());
                 }
 
                 st.stack.push(nome);
@@ -1030,6 +1129,12 @@ fn importar_pjc_bytes(bytes: &[u8]) -> Resultado<CalculoImportado> {
                         "aplicarJurosFasePreJudicial" => {
                             st.juros_pre_judicial = pjc_bool(val).unwrap_or(false)
                         }
+                        "jurosPrevidenciariosDosSalariosDevidosDoINSS" => {
+                            st.inss_lei_11941 = pjc_bool(val).unwrap_or(false)
+                        }
+                        "aplicarMultaDosSalariosDevidosDoINSS" => {
+                            st.inss_lei_11941_multa = pjc_bool(val).unwrap_or(false)
+                        }
                         "combinarOutroJuros" => {}
                         _ => {}
                     }
@@ -1086,6 +1191,12 @@ fn importar_pjc_bytes(bytes: &[u8]) -> Resultado<CalculoImportado> {
                     }
                 } else if parent == Some("Inss") {
                     match tag.as_str() {
+                        "tipoAliquotaEmpregador" if val != "null" => {
+                            st.inss_tipo_emp = val.to_owned();
+                        }
+                        "apurarInssSobreSalariosPagos" => {
+                            st.inss_salarios_pagos = pjc_bool(val).unwrap_or(false);
+                        }
                         "aliquotaEmpresaFixa" => {
                             if let Some(n) = pjc_num(val) {
                                 st.inss_emp = n;
@@ -1103,12 +1214,190 @@ fn importar_pjc_bytes(bytes: &[u8]) -> Resultado<CalculoImportado> {
                         }
                         _ => {}
                     }
+                } else if tag == "PeriodoDoINSSComOpcaoSimples" {
+                    if let Some((i, f)) = st.cur_simples.take()
+                        && !i.is_empty()
+                        && !f.is_empty()
+                    {
+                        st.periodos_simples.push(PeriodoSimples {
+                            inicio: i,
+                            fim: f,
+                            anexo_iv: false,
+                        });
+                    }
+                } else if parent == Some("PeriodoDoINSSComOpcaoSimples") {
+                    if let Some(ps) = st.cur_simples.as_mut() {
+                        if tag == "dataInicioSimples"
+                            && let Some(d) = pjc_ms_to_date(val)
+                        {
+                            ps.0 = d;
+                        } else if tag == "dataTerminoSimples"
+                            && let Some(d) = pjc_ms_to_date(val)
+                        {
+                            ps.1 = d;
+                        }
+                    }
+                } else if tag == "AliquotasDoEmpregadorPorPeriodo" {
+                    if let Some((i, f, e, r, t)) = st.cur_aliq_per.take()
+                        && !i.is_empty()
+                        && !f.is_empty()
+                    {
+                        st.aliquotas_por_periodos.push(PeriodoAliquotaEmpregador {
+                            inicio: i,
+                            fim: f,
+                            empresa: e,
+                            rat: r,
+                            terceiros: t,
+                            descricao: None,
+                        });
+                    }
+                } else if parent == Some("AliquotasDoEmpregadorPorPeriodo") {
+                    if let Some(ap) = st.cur_aliq_per.as_mut() {
+                        match tag.as_str() {
+                            "dataInicioPeriodo" => {
+                                if let Some(d) = pjc_ms_to_date(val) {
+                                    ap.0 = d;
+                                }
+                            }
+                            "dataTerminoPeriodo" => {
+                                if let Some(d) = pjc_ms_to_date(val) {
+                                    ap.1 = d;
+                                }
+                            }
+                            "aliquotaEmpresa" => {
+                                if let Some(n) = pjc_num(val) {
+                                    ap.2 = n;
+                                }
+                            }
+                            "aliquotaRAT" => {
+                                if let Some(n) = pjc_num(val) {
+                                    ap.3 = n;
+                                }
+                            }
+                            "aliquotaTerceiros" => {
+                                if let Some(n) = pjc_num(val) {
+                                    ap.4 = n;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                } else if tag == "ExcecaoDeJurosDaAtualizacao" {
+                    if let Some((i, f)) = st.cur_ex_juros.take()
+                        && !i.is_empty()
+                        && !f.is_empty()
+                    {
+                        st.excecoes_juros
+                            .push(PeriodoDatasPjc { inicio: i, fim: f });
+                    }
+                } else if parent == Some("ExcecaoDeJurosDaAtualizacao") {
+                    if let Some(ex) = st.cur_ex_juros.as_mut() {
+                        if tag == "dataInicio"
+                            && let Some(d) = pjc_ms_to_date(val)
+                        {
+                            ex.0 = d;
+                        } else if tag == "dataFim"
+                            && let Some(d) = pjc_ms_to_date(val)
+                        {
+                            ex.1 = d;
+                        }
+                    }
+                } else if tag == "ExcecaoDaCargaHorariaDoCalculo" {
+                    if let Some((i, f, ch)) = st.cur_ex_ch.take()
+                        && !i.is_empty()
+                        && !f.is_empty()
+                    {
+                        st.excecoes_ch.push(ExcecaoCargaHorariaPjc {
+                            inicio: i,
+                            fim: f,
+                            carga_horaria: ch,
+                        });
+                    }
+                } else if parent == Some("ExcecaoDaCargaHorariaDoCalculo") {
+                    if let Some(ex) = st.cur_ex_ch.as_mut() {
+                        if tag == "dataInicioExcecao"
+                            && let Some(d) = pjc_ms_to_date(val)
+                        {
+                            ex.0 = d;
+                        } else if tag == "dataTerminoExcecao"
+                            && let Some(d) = pjc_ms_to_date(val)
+                        {
+                            ex.1 = d;
+                        } else if tag == "valorCargaHoraria"
+                            && let Some(n) = pjc_num(val)
+                        {
+                            ex.2 = n;
+                        }
+                    }
+                } else if tag == "ExcecaoDoSabadoDoCalculo" {
+                    if let Some((i, f)) = st.cur_ex_sab.take()
+                        && !i.is_empty()
+                        && !f.is_empty()
+                    {
+                        st.excecoes_sab.push(PeriodoDatasPjc { inicio: i, fim: f });
+                    }
+                } else if parent == Some("ExcecaoDoSabadoDoCalculo") {
+                    if let Some(ex) = st.cur_ex_sab.as_mut() {
+                        if tag == "dataInicioExcecaoSabado"
+                            && let Some(d) = pjc_ms_to_date(val)
+                        {
+                            ex.0 = d;
+                        } else if tag == "dataTerminoExcecaoSabado"
+                            && let Some(d) = pjc_ms_to_date(val)
+                        {
+                            ex.1 = d;
+                        }
+                    }
+                } else if tag == "Multa" {
+                    if let Some((desc, valor, cd)) = st.cur_multa.take() {
+                        let devedor = if cd == "RECLAMADO_RECLAMANTE" {
+                            DevedorItem::Reclamante
+                        } else {
+                            DevedorItem::Reclamado
+                        };
+                        st.multas.push(ItemMultaFechamento {
+                            descricao: if desc.is_empty() {
+                                "Multa / Indenização".into()
+                            } else {
+                                desc
+                            },
+                            valor_corrigido: valor,
+                            juros_mora: "0.00".into(),
+                            devedor,
+                            compoe_bruto: true,
+                        });
+                    }
+                } else if parent == Some("Multa") {
+                    if let Some(m) = st.cur_multa.as_mut() {
+                        match tag.as_str() {
+                            "descricao" if val != "null" => m.0 = val.to_owned(),
+                            "valorMulta" => {
+                                if let Some(n) = pjc_num(val) {
+                                    m.1 = n;
+                                }
+                            }
+                            "tipoCredorDevedor" if val != "null" => m.2 = val.to_owned(),
+                            _ => {}
+                        }
+                    }
+                } else if tag == "CustaPaga" {
+                    if let Some(v) = st.cur_custa_paga.take() {
+                        st.custas_pagas_reclamado.push(v);
+                    }
+                } else if parent == Some("CustaPaga")
+                    && tag == "valor"
+                    && let Some(c) = st.cur_custa_paga.as_mut()
+                    && let Some(n) = pjc_num(val)
+                {
+                    *c = n;
                 } else if parent == Some("Irpf") {
                     match tag.as_str() {
                         "incidirSobreJurosDeMora" => st.irpf_juros = pjc_bool(val),
                         "deduzirContribuicaoSocialDevidaPeloReclamante" => {
                             st.irpf_deduz_inss = pjc_bool(val)
                         }
+                        "considerarTributacaoExclusiva" => st.irpf_trib_excl = pjc_bool(val),
+                        "aposentadoMaiorQue65Anos" => st.irpf_apos_65 = pjc_bool(val),
                         "quantidadeDependentes" if val != "null" => st.irpf_deps = val.to_owned(),
                         "qtdMesesRendimentoTributaveis" if val != "null" => {
                             st.irpf_rra = val.to_owned()
@@ -1423,6 +1712,9 @@ fn importar_pjc_bytes(bytes: &[u8]) -> Resultado<CalculoImportado> {
         feriados_csv: String::new(),
         faltas_csv: String::new(),
         dia_fechamento_mes: st.dia_fechamento_mes.unwrap_or(31),
+        excecoes_carga_horaria: st.excecoes_ch,
+        excecoes_sabado: st.excecoes_sab,
+        ferias_periodos: Vec::new(),
     };
 
     let ind1 = map_indice_pjc_to_code(&st.ind_principal)
@@ -1526,12 +1818,18 @@ fn importar_pjc_bytes(bytes: &[u8]) -> Resultado<CalculoImportado> {
         sem_juros_selic: st.sem_juros_apos_marco,
         fases_indices,
         fases_juros,
+        excecoes_juros: st.excecoes_juros,
     };
 
     let pat_soma = [&st.inss_emp, &st.inss_rat, &st.inss_terc]
         .iter()
         .filter_map(|s| s.parse::<BigDecimal>().ok())
         .fold(BigDecimal::from(0), |acc, x| acc + x);
+    let tipo_emp = if st.inss_tipo_emp == "POR_PERIODO" || !st.aliquotas_por_periodos.is_empty() {
+        TipoAliquotaEmpregador::PorPeriodo
+    } else {
+        TipoAliquotaEmpregador::Fixa
+    };
     let encargos = EncargosImportados {
         automatico: true,
         inss_patronal_pct: if pat_soma > 0 {
@@ -1539,6 +1837,27 @@ fn importar_pjc_bytes(bytes: &[u8]) -> Resultado<CalculoImportado> {
         } else {
             "23".into()
         },
+        tipo_aliquota_empregador: tipo_emp,
+        inss_empresa_pct: if st.inss_emp.is_empty() {
+            "20".into()
+        } else {
+            st.inss_emp
+        },
+        inss_rat_pct: if st.inss_rat.is_empty() {
+            "3".into()
+        } else {
+            st.inss_rat
+        },
+        inss_terceiros_pct: if st.inss_terc.is_empty() {
+            "0".into()
+        } else {
+            st.inss_terc
+        },
+        periodos_simples: st.periodos_simples,
+        aliquotas_por_periodos: st.aliquotas_por_periodos,
+        apurar_salarios_pagos: st.inss_salarios_pagos,
+        aplicar_lei_11941: st.inss_lei_11941,
+        aplicar_multa_lei_11941: st.inss_lei_11941_multa,
         dependentes_irpf: if st.irpf_deps.is_empty() {
             "0".into()
         } else {
@@ -1546,6 +1865,8 @@ fn importar_pjc_bytes(bytes: &[u8]) -> Resultado<CalculoImportado> {
         },
         deduzir_inss_irpf: st.irpf_deduz_inss.unwrap_or(true),
         incluir_juros_irpf: st.irpf_juros.unwrap_or(false),
+        tributacao_exclusiva_13: st.irpf_trib_excl.unwrap_or(false),
+        aposentado_maior_65: st.irpf_apos_65.unwrap_or(false),
         meses_rra: if st.irpf_rra.is_empty() {
             "1".into()
         } else {
@@ -1575,6 +1896,11 @@ fn importar_pjc_bytes(bytes: &[u8]) -> Resultado<CalculoImportado> {
         }
         None => ("0".into(), "bruto".into()),
     };
+    let custas_pagas_soma = st
+        .custas_pagas_reclamado
+        .iter()
+        .filter_map(|s| s.parse::<BigDecimal>().ok())
+        .fold(BigDecimal::from(0), |acc, x| acc + x);
     let fechamento = FechamentoImportado {
         aliquota_multa_fgts: aliq_multa.into(),
         multa_art_467_fgts: st.fgts_467.unwrap_or(false),
@@ -1583,8 +1909,9 @@ fn importar_pjc_bytes(bytes: &[u8]) -> Resultado<CalculoImportado> {
         honorarios_base: hon_base,
         calcular_custas: st.custas_tipo_reclamado != "NAO_SE_APLICA",
         aplicar_teto_custas: true,
-        custas_pagas: "0.00".into(),
+        custas_pagas: custas_pagas_soma.with_scale(2).to_plain_string(),
         outras_parcelas: "0.00".into(),
+        multas_indenizacoes: st.multas,
         ..FechamentoImportado::default()
     };
 
@@ -1653,6 +1980,9 @@ pub fn importar_json_valor(data: &Value) -> Resultado<CalculoImportado> {
                 .and_then(|n| u8::try_from(n).ok())
                 .filter(|d| (1..=31).contains(d))
                 .unwrap_or(31),
+            excecoes_carga_horaria: Vec::new(),
+            excecoes_sabado: Vec::new(),
+            ferias_periodos: Vec::new(),
         };
         let proc = &data["processo"];
         let processo = ProcessoImportado {
@@ -1748,6 +2078,7 @@ pub fn importar_json_valor(data: &Value) -> Resultado<CalculoImportado> {
             sem_juros_selic: at["sem_juros_apos_marco"].as_bool().unwrap_or(true),
             fases_indices,
             fases_juros,
+            excecoes_juros: Vec::new(),
         };
         let fp = &data["fgts_parametros"];
         let hon_pct = data["honorarios"]

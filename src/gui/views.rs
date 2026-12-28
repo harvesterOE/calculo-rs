@@ -17,6 +17,7 @@ use crate::{
             subtle_button, table_band, table_band_ex, table_box,
         },
     },
+    importar::{normalizar_data_br, normalizar_decimal_br},
     indices::TipoJuros,
     jornada::{EscalaJornada, RegraIntrajornada, normalizar_hhmm},
     pjc_export::CAPITAIS_PJECALC,
@@ -5322,6 +5323,176 @@ fn view_correcao_juros(ui: &mut Ui, st: &mut AppState, p: Palette) {
             }
         }
     });
+
+    ui.add_space(12.0);
+
+    // Bloco 4: Falência ou Recuperação Judicial — Limitador + Exportação Dupla Automática
+    section_frame(p).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        section_heading(
+            ui,
+            p,
+            "Falência ou Recuperação Judicial — Exportação dupla (com e sem limitação)",
+        );
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "Limite correção monetária e juros à data do pedido de recuperação judicial ou da decretação da falência (art. 9º, II e art. 124, Lei 11.101/2005) e exporte automaticamente os dois cálculos distintos.",
+                )
+                .size(12.0)
+                .color(p.fg_muted),
+            )
+            .wrap(),
+        );
+        ui.add_space(8.0);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Procedimento:")
+                    .size(12.0)
+                    .strong()
+                    .color(p.fg_secondary),
+            );
+            ui.selectable_value(
+                &mut st.falencia_tipo,
+                crate::falencia::TipoInsolvencia::RecuperacaoJudicial,
+                "Recuperação Judicial",
+            );
+            ui.selectable_value(
+                &mut st.falencia_tipo,
+                crate::falencia::TipoInsolvencia::Falencia,
+                "Falência",
+            );
+            ui.add_space(12.0);
+            ui.label(
+                RichText::new("Data do pedido / decretação:")
+                    .size(12.0)
+                    .strong()
+                    .color(p.fg_secondary),
+            );
+            ui.add(
+                TextEdit::singleline(&mut st.falencia_data)
+                    .hint_text("dd/mm/aaaa ou aaaa-mm-dd")
+                    .desired_width(120.0),
+            );
+            ui.add_space(8.0);
+            ui.checkbox(
+                &mut st.falencia_excluir_pos,
+                "Excluir parcelas pós-evento (extraconcursais — art. 84)",
+            );
+        });
+        ui.add_space(8.0);
+
+        ui.horizontal_wrapped(|ui| {
+            if secondary_button(ui, p, "Calcular comparativo (Com × Sem limitação)").clicked() {
+                st.run_falencia_comparativo(false);
+            }
+            if primary_button(ui, p, "Exportar 2 .PJC (com e sem limitação)").clicked() {
+                st.dialog_exportar_duplo_falencia(true, false);
+            }
+            if secondary_button(ui, p, "Exportar 2 .PDF").clicked() {
+                st.dialog_exportar_duplo_falencia(false, true);
+            }
+            if subtle_button(ui, p, "Exportar pacote (2 .PJC + 2 .PDF)").clicked() {
+                st.dialog_exportar_duplo_falencia(true, true);
+            }
+        });
+
+        if let Some(err) = &st.err_falencia {
+            ui.add_space(6.0);
+            notice_bar(ui, p, BadgeTone::Danger, "Atenção:", err);
+        }
+
+        if let Some(fal) = &st.last_falencia {
+            ui.add_space(10.0);
+            let sem = &fal["sem_limitacao"];
+            let lim = &fal["limitado"];
+            let dif = &fal["diferenca_limitacao"];
+            egui::Grid::new("falencia_comp_grid")
+                .num_columns(4)
+                .spacing([18.0, 5.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in [
+                        "Componente",
+                        &format!(
+                            "Sem limitação ({})",
+                            sem["data_liquidacao"].as_str().unwrap_or("")
+                        ),
+                        &format!(
+                            "Limitado ({})",
+                            lim["data_liquidacao"].as_str().unwrap_or("")
+                        ),
+                        "Diferença",
+                    ] {
+                        ui.label(RichText::new(h).size(11.5).strong().color(p.fg_muted));
+                    }
+                    ui.end_row();
+
+                    let linhas = [
+                        (
+                            "Principal corrigido",
+                            sem["principal"]["corrigido"].as_str().unwrap_or("0"),
+                            lim["principal"]["corrigido"].as_str().unwrap_or("0"),
+                            dif["principal_corrigido"].as_str().unwrap_or("0"),
+                            false,
+                        ),
+                        (
+                            "Juros de mora",
+                            sem["principal"]["juros"].as_str().unwrap_or("0"),
+                            lim["principal"]["juros"].as_str().unwrap_or("0"),
+                            dif["juros"].as_str().unwrap_or("0"),
+                            false,
+                        ),
+                        (
+                            "FGTS corrigido",
+                            sem["fgts"]["corrigido"].as_str().unwrap_or("0"),
+                            lim["fgts"]["corrigido"].as_str().unwrap_or("0"),
+                            dif["fgts_corrigido"].as_str().unwrap_or("0"),
+                            false,
+                        ),
+                        (
+                            "Total (Principal + Juros + FGTS)",
+                            sem["total_principal_e_fgts"].as_str().unwrap_or("0"),
+                            lim["total_principal_e_fgts"].as_str().unwrap_or("0"),
+                            dif["total_geral"].as_str().unwrap_or("0"),
+                            true,
+                        ),
+                    ];
+                    for (rot, a, b, d, bold) in linhas {
+                        let r_lbl = if bold {
+                            RichText::new(rot).size(12.2).strong().color(p.fg_primary)
+                        } else {
+                            RichText::new(rot).size(12.0).color(p.fg_secondary)
+                        };
+                        ui.label(r_lbl);
+                        ui.label(RichText::new(format_brl(a)).monospace().size(12.0));
+                        ui.label(
+                            RichText::new(format_brl(b))
+                                .monospace()
+                                .size(12.0)
+                                .color(p.accent),
+                        );
+                        ui.label(
+                            RichText::new(format_brl(d))
+                                .monospace()
+                                .size(12.0)
+                                .color(p.warn),
+                        );
+                        ui.end_row();
+                    }
+                });
+
+            if let Some(avisos) = fal["avisos"].as_array() {
+                for av in avisos {
+                    if let Some(t) = av.as_str() {
+                        ui.add_space(6.0);
+                        notice_bar(ui, p, BadgeTone::Warn, "Aviso:", t);
+                    }
+                }
+            }
+        }
+    });
 }
 
 // =============================================================================
@@ -5386,31 +5557,295 @@ fn view_correcao_encargos(ui: &mut Ui, st: &mut AppState, p: Palette) {
         ui.add_space(6.0);
 
         if st.enc_auto {
-            ui.columns(3, |c| {
+            // Regime patronal do INSS (Fixa, Por Período / Desoneração e Simples Nacional por período)
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("Regime patronal do INSS:")
+                        .size(12.0)
+                        .strong()
+                        .color(p.fg_secondary),
+                );
+                let prev_tipo = st.inss_tipo_emp;
+                ui.selectable_value(
+                    &mut st.inss_tipo_emp,
+                    crate::encargos::TipoAliquotaEmpregador::Fixa,
+                    "Alíquota fixa",
+                );
+                ui.selectable_value(
+                    &mut st.inss_tipo_emp,
+                    crate::encargos::TipoAliquotaEmpregador::PorPeriodo,
+                    "Por período (Desoneração / Reoneração / FAP)",
+                );
+                if st.inss_tipo_emp != prev_tipo {
+                    st.sync_auto_encargos();
+                    st.run_fechamento(true);
+                }
+            });
+            ui.add_space(6.0);
+
+            ui.horizontal_wrapped(|ui| {
+                if subtle_button(ui, p, "Simples Nacional (vínculo todo)").clicked() {
+                    st.aplicar_preset_simples_integral();
+                }
+                if subtle_button(ui, p, "Desoneração plena (0% Empresa)").clicked() {
+                    st.aplicar_preset_desoneracao_plena();
+                }
+                if subtle_button(ui, p, "Reoneração Lei 14.973/2024").clicked() {
+                    st.aplicar_preset_reoneracao_14973();
+                }
+            });
+            ui.add_space(8.0);
+
+            ui.columns(4, |c| {
                 input_field(
                     &mut c[0],
                     p,
-                    "Alíquota INSS patronal (%)",
-                    &mut st.inss_pat_pct,
-                    "23",
+                    "Empresa (%)",
+                    &mut st.inss_emp_pct,
+                    "20",
                     true,
                 );
                 input_field(
                     &mut c[1],
+                    p,
+                    "SAT / RAT (%)",
+                    &mut st.inss_rat_pct,
+                    "3",
+                    true,
+                );
+                input_field(
+                    &mut c[2],
+                    p,
+                    "Terceiros (%)",
+                    &mut st.inss_terc_pct,
+                    "0",
+                    true,
+                );
+                input_field(
+                    &mut c[3],
                     p,
                     "Dependentes (IRPF)",
                     &mut st.enc_deps,
                     "0",
                     true,
                 );
-                c[2].vertical(|ui| {
-                    ui.add_space(18.0);
-                    if secondary_button(ui, p, "Recalcular tributos").clicked() {
-                        st.sync_auto_encargos();
-                        st.run_fechamento(false);
+            });
+            st.sync_inss_pat_total_str();
+            ui.add_space(6.0);
+
+            // Opções de encargos previdenciários e IRPF especial
+            let mut recalc_enc = false;
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .checkbox(&mut st.inss_apurar_salarios_pagos, "Apurar INSS sobre salários pagos")
+                    .changed()
+                {
+                    recalc_enc = true;
+                }
+                if ui
+                    .checkbox(
+                        &mut st.inss_aplicar_lei_11941,
+                        "SELIC previdenciária (Lei 11.941/2009)",
+                    )
+                    .changed()
+                {
+                    recalc_enc = true;
+                }
+                if st.inss_aplicar_lei_11941
+                    && ui
+                        .checkbox(
+                            &mut st.inss_aplicar_multa_lei_11941,
+                            "Multa INSS (0,33%/dia até 20%)",
+                        )
+                        .changed()
+                {
+                    recalc_enc = true;
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .checkbox(
+                        &mut st.enc_trib_excl_13,
+                        "IRPF: tributação exclusiva do 13º salário",
+                    )
+                    .changed()
+                {
+                    recalc_enc = true;
+                }
+                if ui
+                    .checkbox(
+                        &mut st.enc_apos_65,
+                        "IRPF: aposentado >= 65 anos (isenção adicional)",
+                    )
+                    .changed()
+                {
+                    recalc_enc = true;
+                }
+                if secondary_button(ui, p, "Recalcular tributos").clicked() {
+                    recalc_enc = true;
+                }
+            });
+
+            // Períodos de Simples Nacional (integral ou parcial)
+            ui.add_space(8.0);
+            inline_panel(p).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(
+                    RichText::new("Períodos no Simples Nacional (zera Empresa, RAT e Terceiros no intervalo)")
+                        .size(12.0)
+                        .strong()
+                        .color(p.fg_secondary),
+                );
+                ui.add_space(4.0);
+                let mut rem_simples: Option<usize> = None;
+                for (i, ps) in st.inss_periodos_simples.iter().enumerate() {
+                    ui.horizontal_wrapped(|ui| {
+                        let tag = if ps.anexo_iv {
+                            "Anexo IV (mantém Empresa/RAT)"
+                        } else {
+                            "Isento (0% patronal)"
+                        };
+                        ui.label(
+                            RichText::new(format!("{} até {}  ·  {tag}", ps.inicio, ps.fim))
+                                .monospace()
+                                .size(11.8)
+                                .color(p.fg_primary),
+                        );
+                        if subtle_button(ui, p, "Remover").clicked() {
+                            rem_simples = Some(i);
+                        }
+                    });
+                }
+                if let Some(idx) = rem_simples {
+                    st.inss_periodos_simples.remove(idx);
+                    recalc_enc = true;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(
+                        TextEdit::singleline(&mut st.simples_ini)
+                            .hint_text("Início (aaaa-mm-dd)")
+                            .desired_width(105.0),
+                    );
+                    ui.label(RichText::new("a").size(11.5).color(p.fg_muted));
+                    ui.add(
+                        TextEdit::singleline(&mut st.simples_fim)
+                            .hint_text("Fim (aaaa-mm-dd)")
+                            .desired_width(105.0),
+                    );
+                    ui.checkbox(&mut st.simples_anexo_iv, "Anexo IV");
+                    if secondary_button(ui, p, "+ Período Simples").clicked() {
+                        let ini = normalizar_data_br(&st.simples_ini);
+                        let fim = normalizar_data_br(&st.simples_fim);
+                        if !ini.is_empty() && !fim.is_empty() {
+                            st.inss_periodos_simples.push(crate::encargos::PeriodoSimples {
+                                inicio: ini,
+                                fim,
+                                anexo_iv: st.simples_anexo_iv,
+                            });
+                            recalc_enc = true;
+                        }
                     }
                 });
             });
+
+            // Faixas por período (Desoneração da Folha / CPRB / Lei 14.973/2024 / FAP)
+            if st.inss_tipo_emp == crate::encargos::TipoAliquotaEmpregador::PorPeriodo
+                || !st.inss_aliquotas_periodos.is_empty()
+            {
+                ui.add_space(8.0);
+                inline_panel(p).show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(
+                        RichText::new(
+                            "Alíquotas patronais por período (Desoneração da Folha / Reoneração / variação de RAT)",
+                        )
+                        .size(12.0)
+                        .strong()
+                        .color(p.fg_secondary),
+                    );
+                    ui.add_space(4.0);
+                    let mut rem_per: Option<usize> = None;
+                    for (i, fp) in st.inss_aliquotas_periodos.iter().enumerate() {
+                        ui.horizontal_wrapped(|ui| {
+                            let desc = fp
+                                .descricao
+                                .as_deref()
+                                .filter(|s| !s.is_empty())
+                                .map(|s| format!(" ({s})"))
+                                .unwrap_or_default();
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} a {}  ·  Emp {}% · RAT {}% · Terc {}%{desc}",
+                                    fp.inicio, fp.fim, fp.empresa, fp.rat, fp.terceiros
+                                ))
+                                .monospace()
+                                .size(11.6)
+                                .color(p.fg_primary),
+                            );
+                            if subtle_button(ui, p, "Remover").clicked() {
+                                rem_per = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(idx) = rem_per {
+                        st.inss_aliquotas_periodos.remove(idx);
+                        recalc_enc = true;
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            TextEdit::singleline(&mut st.pat_per_ini)
+                                .hint_text("Início")
+                                .desired_width(96.0),
+                        );
+                        ui.add(
+                            TextEdit::singleline(&mut st.pat_per_fim)
+                                .hint_text("Fim")
+                                .desired_width(96.0),
+                        );
+                        ui.add(
+                            TextEdit::singleline(&mut st.pat_per_emp)
+                                .hint_text("Emp %")
+                                .desired_width(52.0),
+                        );
+                        ui.add(
+                            TextEdit::singleline(&mut st.pat_per_rat)
+                                .hint_text("RAT %")
+                                .desired_width(52.0),
+                        );
+                        ui.add(
+                            TextEdit::singleline(&mut st.pat_per_terc)
+                                .hint_text("Terc %")
+                                .desired_width(52.0),
+                        );
+                        if secondary_button(ui, p, "+ Faixa patronal").clicked() {
+                            let ini = normalizar_data_br(&st.pat_per_ini);
+                            let fim = normalizar_data_br(&st.pat_per_fim);
+                            if !ini.is_empty() && !fim.is_empty() {
+                                st.inss_tipo_emp =
+                                    crate::encargos::TipoAliquotaEmpregador::PorPeriodo;
+                                st.inss_aliquotas_periodos.push(
+                                    crate::encargos::PeriodoAliquotaEmpregador {
+                                        inicio: ini,
+                                        fim,
+                                        empresa: normalizar_decimal_br(&st.pat_per_emp),
+                                        rat: normalizar_decimal_br(&st.pat_per_rat),
+                                        terceiros: normalizar_decimal_br(&st.pat_per_terc),
+                                        descricao: (!st.pat_per_desc.trim().is_empty())
+                                            .then(|| st.pat_per_desc.trim().to_owned()),
+                                    },
+                                );
+                                recalc_enc = true;
+                            }
+                        }
+                    });
+                });
+            }
+
+            if recalc_enc {
+                st.sync_auto_encargos();
+                st.run_fechamento(true);
+            }
+
             ui.add_space(8.0);
             kv_row(
                 ui,
@@ -5423,11 +5858,32 @@ fn view_correcao_encargos(ui: &mut Ui, st: &mut AppState, p: Palette) {
             kv_row(
                 ui,
                 p,
-                "INSS patronal (a cargo da reclamada)",
+                "INSS patronal total (a cargo da reclamada)",
                 &format_brl(&st.fec_inss_pat),
                 p.fg_primary,
                 false,
             );
+            if let Some(pat) = &st.last_inss_patronal {
+                let emp = pat["devido_empresa"].as_str().unwrap_or("0.00");
+                let rat = pat["devido_rat"].as_str().unwrap_or("0.00");
+                let ter = pat["devido_terceiros"].as_str().unwrap_or("0.00");
+                let sel = pat["juros_selic_lei_11941"].as_str().unwrap_or("0.00");
+                let mul = pat["multa_lei_11941"].as_str().unwrap_or("0.00");
+                let pag = pat["salarios_pagos"]["total"].as_str().unwrap_or("0.00");
+                ui.label(
+                    RichText::new(format!(
+                        "   Detalhe: Empresa {} · RAT {} · Terceiros {} · Sal. pagos {} · SELIC {} · Multa {}",
+                        format_brl(emp),
+                        format_brl(rat),
+                        format_brl(ter),
+                        format_brl(pag),
+                        format_brl(sel),
+                        format_brl(mul),
+                    ))
+                    .size(11.3)
+                    .color(p.fg_muted),
+                );
+            }
             kv_row(
                 ui,
                 p,

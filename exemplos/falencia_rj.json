@@ -1,0 +1,54 @@
+{
+  "tipo": "recuperacao_judicial",
+  "data_evento": "2026-06-15",
+  "recalcular_indices": true,
+  "excluir_parcelas_pos_evento": false,
+  "calculo": {
+    "admissao": "2024-01-10",
+    "demissao": "2026-01-31",
+    "ajuizamento": "2026-02-15",
+    "data_liquidacao": "2026-12-11",
+    "uf": "RS",
+    "carga_horaria": "220.0",
+    "processo": {
+      "numero_cnj": "0001234-70.2026.5.04.0001",
+      "reclamante": "RECLAMANTE EXEMPLO",
+      "reclamado": "EMPRESA EM RECUPERACAO JUDICIAL LTDA"
+    },
+    "atualizacao": {
+      "indice_principal": "ipca",
+      "juros": "taxa_legal",
+      "juros_fase_pre_judicial": false,
+      "sem_juros_apos_marco": false
+    },
+    "ocorrencias": [
+      {
+        "verba": "horas_extras_50",
+        "competencia": "2026-01",
+        "formula": {
+          "tipo": "calculada",
+          "base": "3000.00",
+          "divisor": "220",
+          "multiplicador": "1.5",
+          "quantidade": "20"
+        },
+        "zerar_negativo": true
+      }
+    ],
+    "fgts": [
+      {
+        "competencia": "2026-01",
+        "aliquota": "8",
+        "bases": ["horas_extras_50"]
+      }
+    ],
+    "metadados_verbas": {
+      "horas_extras_50": {
+        "titulo": "HORAS EXTRAS 50%",
+        "incidencia_inss": true,
+        "incidencia_irpf": true,
+        "incidencia_fgts": true
+      }
+    }
+  }
+}

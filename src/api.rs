@@ -2,7 +2,8 @@
 use crate::{
     atualizacao,
     auditoria::{self, ConsultaPjc},
-    beneficios, comparar, conformidade, encargos, fechamento, importar, indices, jornada, lote,
+    beneficios, comparar, conformidade, encargos, falencia, fechamento, importar, indices, jornada,
+    lote,
     motor::{self, Resultado},
     pdf_export, periodos, pjc_export,
     tabelas::Pacote,
@@ -154,8 +155,14 @@ pub const FERRAMENTAS: &[Ferramenta] = &[
     op!(
         "exportar_pjc",
         pjc_export::ExportarPjc,
-        "Gera um documento .pjc funcional em ISO-8859-1 compatível com o PJe-Calc Cidadão 2.16.0 (verbas, reflexos, FGTS, múltiplas fases de correção e juros — Lei 14.905/2024 e ADC 58 / OJ 111 — INSS, IRPF, custas e honorários).",
+        "Gera um documento .pjc funcional em ZIP/ISO-8859-1 compatível com o PJe-Calc Cidadão 2.16.0 (verbas, reflexos, FGTS, múltiplas fases de correção e juros — Lei 14.905/2024 e ADC 58 / OJ 111 — INSS com Simples/Desoneração por período, IRPF 65+/13º exclusivo, multas, custas, férias/faltas e honorários).",
         "exportar_pjc"
+    ),
+    op!(
+        "falencia_rj",
+        falencia::RequisicaoFalencia,
+        "Gera e compara automaticamente dois cálculos distintos (sem limitação e limitado à data da falência ou recuperação judicial — art. 9º, II e art. 124, Lei 11.101/2005), com detecção de parcelas extraconcursais e exportação dupla em .pjc.",
+        "falencia_rj"
     ),
     op!(
         "exportar_pdf",
@@ -388,6 +395,10 @@ impl Contexto {
             "conformidade" => conformidade::consultar(&args(entrada)?)?,
             "lote" => lote::executar(self, &args(entrada)?)?,
             "exportar_pjc" => pjc_export::executar(&args(entrada)?)?,
+            "falencia_rj" => {
+                let req: falencia::RequisicaoFalencia = args(entrada)?;
+                falencia::gerar_par_calculos(&req, self.pacote()?)?.resumo_json
+            }
             "exportar_pdf" => {
                 pdf_export::executar_api(&args(entrada)?, self.pacote()?, self.fonte_tabelas_str())?
             }

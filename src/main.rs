@@ -1,6 +1,6 @@
 use calculo_rs::{
     api::{self, Contexto},
-    autoupdate, mcp, pdf_export, pjc_export,
+    autoupdate, falencia, mcp, pdf_export, pjc_export,
 };
 use serde_json::{Value, json};
 use std::{
@@ -14,6 +14,7 @@ const USO: &str = "calculo-rs • simulador trabalhista local
   calculo-rs ajuda | schema [operação] | exemplo OPERAÇÃO
   calculo-rs OPERAÇÃO [entrada.json | -] [--tabelas pacote.idc] [--compacto]
   calculo-rs exportar_pjc entrada.json [--saida arquivo.pjc]
+  calculo-rs falencia_rj entrada.json [--saida-dir PASTA] [--prefixo NOME]
   calculo-rs exportar_pdf entrada.json [--saida demonstrativo.pdf]
   calculo-rs importar_calculo ARQUIVO.pjc|.json|.csv
   calculo-rs inspecionar_pjc | auditar_pjc ARQUIVO.pjc
@@ -36,6 +37,7 @@ Operações disponíveis
   conformidade      Auditoria de OJs SEEx/TRT4 e Súmulas/OJs do TST
   lote              Pipeline de automação com etapas encadeadas ($etapa.campo)
   exportar_pjc      Gera documento .pjc funcional (PJe-Calc Cidadão 2.16.0)
+  falencia_rj       Gera 2 cálculos automáticos (com e sem limitação de Falência/RJ)
   exportar_pdf      Gera demonstrativo em PDF A4 nativo (Resumo + Memória)
   importar_calculo  Importa cálculo completo de .pjc, .json ou .csv/.tsv
   inspecionar_pjc   Resumo do arquivo ou página de ocorrências
@@ -108,6 +110,8 @@ fn executar() -> Result<(), String> {
     let dados = parametro(&mut args, "--dados")?;
     let pacote = parametro(&mut args, "--tabelas")?;
     let saida = parametro(&mut args, "--saida")?;
+    let saida_dir = parametro(&mut args, "--saida-dir")?;
+    let prefixo_falencia = parametro(&mut args, "--prefixo")?;
     let pjc_inicial = parametro(&mut args, "--pjc")?;
     let pasta_update = parametro(&mut args, "--pasta")?;
     let flag_instalar = if let Some(i) = args.iter().position(|s| s == "--instalar") {
@@ -254,6 +258,21 @@ fn executar() -> Result<(), String> {
                 "bytes": gerado.bytes.len(),
                 "sha256": gerado.sha256,
             })
+        }
+        "falencia_rj" if saida_dir.is_some() => {
+            let val = entrada(arg, "falencia_rj")?;
+            let req: falencia::RequisicaoFalencia = serde_path_to_error::deserialize(val)
+                .map_err(|e| format!("Entrada inválida em {e}"))?;
+            let par = falencia::gerar_par_calculos(&req, contexto.pacote_tabelas()?)?;
+            let pasta = PathBuf::from(saida_dir.unwrap());
+            let (arq_sem, arq_lim) =
+                falencia::gravar_par_pjc(&par, &pasta, prefixo_falencia.as_deref())?;
+            let mut resp = par.resumo_json;
+            resp["arquivos_gravados"] = json!({
+                "sem_limitacao": arq_sem,
+                "limitado": arq_lim,
+            });
+            resp
         }
         "exportar_pjc" if saida.is_some() => {
             let val = entrada(arg, "exportar_pjc")?;

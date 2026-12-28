@@ -7,8 +7,9 @@
 //! Regra crítica observada no bytecode de `XMLImpScanProcessor.getFirstNode`: o XML não pode
 //! conter quebras de linha ou espaços de indentação entre tags, pois nós `Text` entre elementos
 //! fazem `getFirstNode()` retornar `null` ao abrir coleções (`<Set>`/`<List>`) e subobjetos.
-use crate::motor::{
-    self, Calculo, Deposito, Formula, Ocorrencia, Resultado, competencia, positivo,
+use crate::{
+    encargos::{PeriodoAliquotaEmpregador, PeriodoSimples, TipoAliquotaEmpregador},
+    motor::{self, Calculo, Deposito, Formula, Ocorrencia, Resultado, competencia, positivo},
 };
 use chrono::{DateTime, Datelike, Months, NaiveDate, TimeZone, Utc};
 use chrono_tz::America::Sao_Paulo;
@@ -187,6 +188,15 @@ pub struct CombinacaoJurosPjc {
     pub a_partir_de: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PeriodoDatasPjc {
+    /// Data inicial AAAA-MM-DD (ou AAAA-MM).
+    pub inicio: String,
+    /// Data final AAAA-MM-DD (ou AAAA-MM).
+    pub fim: String,
+}
+
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AtualizacaoPjc {
@@ -206,6 +216,9 @@ pub struct AtualizacaoPjc {
     /// Lista opcional de múltiplas transições de juros (ex.: SEM_JUROS no ajuizamento + TAXA_LEGAL em 30/08/2024).
     #[serde(default)]
     pub combinacoes_juros: Vec<CombinacaoJurosPjc>,
+    /// Períodos opcionais de exceção/suspensão de juros (`ExcecaoDeJurosDaAtualizacao`, ex.: massa falida).
+    #[serde(default)]
+    pub excecoes_juros: Vec<PeriodoDatasPjc>,
     /// Quando combinar_com é SELIC, zera juros após a_partir_de (padrão verdadeiro — ADC 58).
     #[serde(default = "sim")]
     pub sem_juros_apos_marco: bool,
@@ -229,6 +242,7 @@ impl Default for AtualizacaoPjc {
             combinacoes_indices: Vec::new(),
             juros: JurosPjc::TrdSimples,
             combinacoes_juros: Vec::new(),
+            excecoes_juros: Vec::new(),
             sem_juros_apos_marco: true,
             juros_fase_pre_judicial: false,
             ignorar_taxa_negativa: false,
@@ -281,14 +295,29 @@ pub struct InssParametrosPjc {
     pub cobrar_reclamante: bool,
     #[serde(default = "sim")]
     pub limitar_teto: bool,
+    /// Modalidade da cota patronal: fixa (padrão) ou por_periodo (Desoneração/CPRB, Lei 14.973/2024, FAP/RAT).
+    #[serde(default)]
+    pub tipo_aliquota_empregador: TipoAliquotaEmpregador,
     /// Alíquota patronal da empresa em % (padrão "20.0000").
     pub aliquota_empresa: Option<String>,
     /// Alíquota RAT/SAT em % (padrão "3.0000").
     pub aliquota_rat: Option<String>,
     /// Alíquota de terceiros em % (opcional).
     pub aliquota_terceiros: Option<String>,
+    /// Períodos em que a reclamada foi optante pelo Simples Nacional (`periodosComOpcaoSimples`).
+    #[serde(default)]
+    pub periodos_simples: Vec<PeriodoSimples>,
+    /// Alíquotas patronais por período (`aliquotasPorPeriodos` — Desoneração da Folha / reoneração gradual).
+    #[serde(default)]
+    pub aliquotas_por_periodos: Vec<PeriodoAliquotaEmpregador>,
     #[serde(default)]
     pub apurar_salarios_pagos: bool,
+    /// Aplicar correção e juros SELIC previdenciários (fato gerador Lei 11.941/2009 / Súmula 368 V TST).
+    #[serde(default)]
+    pub aplicar_lei_11941: bool,
+    /// Aplicar multa previdenciária (0,33%/dia até 20%) junto com Lei 11.941/2009.
+    #[serde(default)]
+    pub aplicar_multa_lei_11941: bool,
 }
 
 impl Default for InssParametrosPjc {
@@ -297,10 +326,15 @@ impl Default for InssParametrosPjc {
             apurar_segurado: true,
             cobrar_reclamante: true,
             limitar_teto: true,
+            tipo_aliquota_empregador: TipoAliquotaEmpregador::Fixa,
             aliquota_empresa: Some("20.0000".into()),
             aliquota_rat: Some("3.0000".into()),
             aliquota_terceiros: None,
+            periodos_simples: Vec::new(),
+            aliquotas_por_periodos: Vec::new(),
             apurar_salarios_pagos: false,
+            aplicar_lei_11941: false,
+            aplicar_multa_lei_11941: false,
         }
     }
 }
@@ -315,6 +349,12 @@ pub struct IrpfParametrosPjc {
     pub incidir_sobre_juros_mora: bool,
     #[serde(default = "sim")]
     pub deduzir_inss_reclamante: bool,
+    /// Apurar 13º salário em tributação exclusiva na fonte (`considerarTributacaoExclusiva`).
+    #[serde(default)]
+    pub tributacao_exclusiva: bool,
+    /// Isenção adicional para aposentado/pensionista com 65 anos ou mais (`aposentadoMaiorQue65Anos`).
+    #[serde(default)]
+    pub aposentado_maior_65: bool,
     #[serde(default)]
     pub dependentes: u16,
     /// Quantidade opcional de meses RRA gravada no cálculo.
@@ -327,10 +367,21 @@ impl Default for IrpfParametrosPjc {
             apurar: true,
             incidir_sobre_juros_mora: false,
             deduzir_inss_reclamante: true,
+            tributacao_exclusiva: false,
+            aposentado_maior_65: false,
             dependentes: 0,
             meses_rra: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CustaPagaPjc {
+    /// Data do recolhimento (AAAA-MM-DD).
+    pub data: String,
+    /// Valor recolhido em reais (ex.: "150.00").
+    pub valor: String,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -341,6 +392,9 @@ pub struct CustasParametrosPjc {
     pub calcular_reclamado: bool,
     /// Base: "bruto_mais_debitos" (padrão PJe-Calc) ou "bruto_reclamante".
     pub base: Option<String>,
+    /// Custas já recolhidas pelo reclamado na fase de conhecimento (`custasPagasDoReclamado`).
+    #[serde(default)]
+    pub custas_pagas_reclamado: Vec<CustaPagaPjc>,
 }
 
 impl Default for CustasParametrosPjc {
@@ -348,8 +402,102 @@ impl Default for CustasParametrosPjc {
         Self {
             calcular_reclamado: true,
             base: None,
+            custas_pagas_reclamado: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MultaPjc {
+    /// Descrição da multa ou indenização (até 60 caracteres no PJe-Calc).
+    pub descricao: String,
+    /// Valor informado em reais.
+    pub valor: String,
+    /// Data de vencimento AAAA-MM-DD (se omitida, usa data de liquidação ou demissão).
+    #[serde(default)]
+    pub data_vencimento: Option<String>,
+    /// Devedor: "reclamado" (padrão) ou "reclamante".
+    #[serde(default)]
+    pub devedor: Option<String>,
+    /// Aplicar juros de mora sobre a multa (padrão falso).
+    #[serde(default)]
+    pub aplicar_juros: bool,
+    /// Data inicial dos juros (opcional, ex.: data do ajuizamento na Súmula 439 TST).
+    #[serde(default)]
+    pub data_inicio_juros: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeriasPjc {
+    /// Início do período aquisitivo (AAAA-MM-DD).
+    pub aquisitivo_inicio: String,
+    /// Fim do período aquisitivo (AAAA-MM-DD).
+    pub aquisitivo_fim: String,
+    /// Início do período concessivo (AAAA-MM-DD; opcional, inferido se omitido).
+    #[serde(default)]
+    pub concessivo_inicio: Option<String>,
+    /// Fim do período concessivo (AAAA-MM-DD; opcional, inferido se omitido).
+    #[serde(default)]
+    pub concessivo_fim: Option<String>,
+    /// Prazo em dias (padrão 30).
+    #[serde(default = "trinta_u32")]
+    pub prazo: u32,
+    /// Situação: "GOZADAS", "GOZADAS_PARCIALMENTE", "NAO_GOZADAS", "INDENIZADAS" ou "PERDIDAS".
+    #[serde(default = "situacao_ferias_padrao")]
+    pub situacao: String,
+    /// Início do 1º período de gozo (opcional).
+    #[serde(default)]
+    pub gozo1_inicio: Option<String>,
+    /// Fim do 1º período de gozo (opcional).
+    #[serde(default)]
+    pub gozo1_fim: Option<String>,
+    /// Abono pecuniário (venda de dias de férias).
+    #[serde(default)]
+    pub abono: bool,
+    /// Dias de abono pecuniário (padrão 10 quando `abono = true`).
+    #[serde(default)]
+    pub dias_abono: Option<u32>,
+    /// Dobra geral do período.
+    #[serde(default)]
+    pub dobra: bool,
+}
+
+fn trinta_u32() -> u32 {
+    30
+}
+fn situacao_ferias_padrao() -> String {
+    "GOZADAS".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FaltaPjc {
+    /// Data inicial da falta ou afastamento (AAAA-MM-DD).
+    pub inicio: String,
+    /// Data final da falta ou afastamento (AAAA-MM-DD).
+    pub fim: String,
+    /// Se verdadeiro, falta justificada; se falso, injustificada.
+    #[serde(default)]
+    pub justificada: bool,
+    /// Justificativa opcional.
+    #[serde(default)]
+    pub justificativa: Option<String>,
+    /// Se verdadeiro, reinicia período aquisitivo de férias (ex.: afastamento > 180 dias).
+    #[serde(default)]
+    pub reiniciar_ferias: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExcecaoCargaHorariaPjc {
+    /// Início da exceção de carga horária (AAAA-MM-DD).
+    pub inicio: String,
+    /// Fim da exceção de carga horária (AAAA-MM-DD).
+    pub fim: String,
+    /// Carga horária mensal no período (ex.: "180.0" ou "220.0").
+    pub carga_horaria: String,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -459,6 +607,21 @@ pub struct ExportarPjc {
     pub custas_parametros: CustasParametrosPjc,
     #[serde(default)]
     pub honorarios: Vec<HonorarioPjc>,
+    /// Multas e indenizações (ex.: Dano Moral Súmula 439, Multa art. 467, Litigância de Má-fé).
+    #[serde(default)]
+    pub multas: Vec<MultaPjc>,
+    /// Períodos de férias gozadas/indenizadas/perdidas gravados em `listaDeFerias`.
+    #[serde(default)]
+    pub ferias: Vec<FeriasPjc>,
+    /// Períodos de faltas ou afastamentos gravados em `faltas`.
+    #[serde(default)]
+    pub faltas: Vec<FaltaPjc>,
+    /// Exceções de carga horária por período (ex.: mudança de 180h para 220h).
+    #[serde(default)]
+    pub excecoes_carga_horaria: Vec<ExcecaoCargaHorariaPjc>,
+    /// Exceções de sábado útil por período.
+    #[serde(default)]
+    pub excecoes_sabado: Vec<PeriodoDatasPjc>,
 }
 
 pub struct PjcGerado {
@@ -600,6 +763,15 @@ fn parse_data(s: &str, campo: &str) -> Resultado<NaiveDate> {
         .ok_or_else(|| {
             format!("{campo}: use uma data válida entre 1900 e 2200, no formato AAAA-MM-DD")
         })
+}
+
+fn parse_data_flex(s: &str, fim_mes: bool, campo: &str) -> Resultado<NaiveDate> {
+    let t = s.trim();
+    if t.len() == 7 {
+        let (ini, fim) = limites_competencia(t)?;
+        return Ok(if fim_mes { fim } else { ini });
+    }
+    parse_data(t, campo)
 }
 
 /// Converte data civil em milissegundos Unix à 00:00:00 no fuso `America/Sao_Paulo`,
@@ -1033,10 +1205,110 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
     xml.elem_bool("zeraValorNegativo", p.zerar_negativo);
     xml.elem_bool("consideraFeriadoMunicipal", true);
     xml.elem("tipoCalculo", "ADVOGADO");
-    xml.elem("listaDeFerias", "null");
+    if p.ferias.is_empty() {
+        xml.elem("listaDeFerias", "null");
+    } else {
+        xml.open("listaDeFerias");
+        xml.open("Set");
+        for fer in &p.ferias {
+            let aq_ini = parse_data(&fer.aquisitivo_inicio, "ferias.aquisitivo_inicio")?;
+            let aq_fim = parse_data(&fer.aquisitivo_fim, "ferias.aquisitivo_fim")?;
+            let conc_ini = match &fer.concessivo_inicio {
+                Some(s) => parse_data(s, "ferias.concessivo_inicio")?,
+                None => aq_fim + chrono::Days::new(1),
+            };
+            let conc_fim = match &fer.concessivo_fim {
+                Some(s) => parse_data(s, "ferias.concessivo_fim")?,
+                None => {
+                    conc_ini
+                        .checked_add_months(Months::new(12))
+                        .unwrap_or(conc_ini)
+                        - chrono::Days::new(1)
+                }
+            };
+            let gozo1_ini = fer
+                .gozo1_inicio
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| parse_data(s, "ferias.gozo1_inicio"))
+                .transpose()?;
+            let gozo1_fim = fer
+                .gozo1_fim
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| parse_data(s, "ferias.gozo1_fim"))
+                .transpose()?;
+            let sit = match fer.situacao.trim().to_ascii_uppercase().as_str() {
+                "GOZADAS" | "GOZADAS_PARCIALMENTE" | "NAO_GOZADAS" | "INDENIZADAS" | "PERDIDAS" => {
+                    fer.situacao.trim().to_ascii_uppercase()
+                }
+                outro => return Err(format!("ferias.situacao inválida: '{outro}'")),
+            };
+            let relativa = format!("{}/{}", aq_ini.year(), aq_fim.year());
+            xml.open("Ferias");
+            xml.elem_u64("id", ids.next());
+            xml.elem("versao", "0");
+            xml.internal_ref("calculo", "Calculo", id_calculo);
+            xml.elem("relativa", &relativa);
+            xml.elem_date("dataInicialDoPeriodoAquisitivo", Some(aq_ini));
+            xml.elem_date("dataFinalDoPeriodoAquisitivo", Some(aq_fim));
+            xml.elem_date("dataInicialDoPeriodoConcessivo", Some(conc_ini));
+            xml.elem_date("dataFinalDoPeriodoConcessivo", Some(conc_fim));
+            xml.elem("prazo", &fer.prazo.to_string());
+            xml.elem("situacao", &sit);
+            xml.elem_bool("dobraGeral", fer.dobra);
+            xml.elem_bool("abono", fer.abono);
+            let dias_ab = if fer.abono {
+                fer.dias_abono.unwrap_or(10).to_string()
+            } else {
+                "0".into()
+            };
+            xml.elem("quantidadeDiasAbono", &dias_ab);
+            xml.elem_date("dataInicialDoPeriodoDeGozo1", gozo1_ini);
+            xml.elem_date("dataFinalDoPeriodoDeGozo1", gozo1_fim);
+            xml.elem_bool("dobraDoPeriodoDeGozo1", false);
+            xml.elem("dataInicialDoPeriodoDeGozo2", "null");
+            xml.elem("dataFinalDoPeriodoDeGozo2", "null");
+            xml.elem_bool("dobraDoPeriodoDeGozo2", false);
+            xml.elem("dataInicialDoPeriodoDeGozo3", "null");
+            xml.elem("dataFinalDoPeriodoDeGozo3", "null");
+            xml.elem_bool("dobraDoPeriodoDeGozo3", false);
+            xml.close("Ferias");
+        }
+        xml.close("Set");
+        xml.close("listaDeFerias");
+    }
     xml.elem("prazoFeriasProporcional", "null");
     xml.elem_date("dataDeLiquidacao", data_liquidacao);
-    xml.elem("faltas", "null");
+    if p.faltas.is_empty() {
+        xml.elem("faltas", "null");
+    } else {
+        xml.open("faltas");
+        xml.open("Set");
+        for fl in &p.faltas {
+            let fi = parse_data(&fl.inicio, "faltas.inicio")?;
+            let ff = parse_data(&fl.fim, "faltas.fim")?;
+            if ff < fi {
+                return Err("faltas: fim anterior ao início.".into());
+            }
+            xml.open("Falta");
+            xml.elem_u64("id", ids.next());
+            xml.elem("versao", "0");
+            xml.internal_ref("calculo", "Calculo", id_calculo);
+            xml.elem_date("dataInicioPeriodoFalta", Some(fi));
+            xml.elem_date("dataTerminoPeriodoFalta", Some(ff));
+            xml.elem_bool("faltaJustificada", fl.justificada);
+            let just: Option<String> = fl
+                .justificativa
+                .as_deref()
+                .map(|s| s.chars().take(100).collect());
+            xml.elem_opt("justificativaDaFalta", just.as_deref());
+            xml.elem_bool("reiniciarFerias", fl.reiniciar_ferias);
+            xml.close("Falta");
+        }
+        xml.close("Set");
+        xml.close("faltas");
+    }
     xml.elem(
         "regimeDoContrato",
         if p.regime_parcial {
@@ -1052,7 +1324,70 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
             RegraIndicePjc::MesVencimento => "MES_DO_VENCIMENTO",
         },
     );
-    xml.elem("multas", "null");
+    if p.multas.is_empty() {
+        xml.elem("multas", "null");
+    } else {
+        xml.open("multas");
+        xml.open("Set");
+        for m in &p.multas {
+            let val_m = positivo(&m.valor, "multas.valor")?;
+            let venc = match m
+                .data_vencimento
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                Some(s) => parse_data(s, "multas.data_vencimento")?,
+                None => data_liquidacao.or(demissao).unwrap_or(termino_calculo),
+            };
+            let ini_jur = m
+                .data_inicio_juros
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| parse_data(s, "multas.data_inicio_juros"))
+                .transpose()?;
+            let cred_dev = match m.devedor.as_deref().unwrap_or("reclamado") {
+                "reclamado" => "RECLAMANTE_RECLAMADO",
+                "reclamante" => "RECLAMADO_RECLAMANTE",
+                outro => return Err(format!("multas.devedor inválido: '{outro}'")),
+            };
+            let desc: String = m.descricao.trim().chars().take(60).collect();
+            let desc = if desc.is_empty() {
+                "Multa / Indenização".into()
+            } else {
+                desc
+            };
+            xml.open("Multa");
+            xml.elem_u64("id", ids.next());
+            xml.elem("versao", "0");
+            xml.internal_ref("calculo", "Calculo", id_calculo);
+            xml.elem("descricao", &desc);
+            xml.elem("tipoCredorDevedor", cred_dev);
+            xml.elem("nomeTerceiro", "null");
+            xml.elem("tipoValorDaMulta", "INFORMADO");
+            xml.elem("valorMulta", &val_m.with_scale(2).to_plain_string());
+            xml.elem("valorJurosCalcExterno", "null");
+            xml.elem_date("dataVencimentoMulta", Some(venc));
+            xml.elem(
+                "opcaoIndiceDeCorrecaoDaMulta",
+                "UTILIZAR_INDICE_TRABALHISTA",
+            );
+            xml.elem("outroIndiceDeCorrecaoDaMulta", "null");
+            xml.elem_bool("aplicarJurosSobreMulta", m.aplicar_juros);
+            xml.elem_date("dataApartirDeAplicarJuros", ini_jur);
+            xml.elem("aliquotaMulta", "null");
+            xml.elem("tipoBaseMulta", "null");
+            xml.elem("baseMulta", "null");
+            xml.elem("indiceCorrecaoMulta", "null");
+            xml.elem("taxaJurosMulta", "null");
+            xml.elem("origemRegistro", "CALCULO");
+            xml.elem("tipoCobrancaReclamante", "DESCONTAR_CREDITO");
+            xml.elem("dataEvento", "null");
+            xml.elem("folhaDoEvento", "null");
+            xml.close("Multa");
+        }
+        xml.close("Set");
+        xml.close("multas");
+    }
     xml.elem("usuarioCriador", "null");
     xml.elem("apuracaoPrazoDoAvisoPrevio", "APURACAO_CALCULADA");
     xml.elem("prazoAvisoInformado", "null");
@@ -1651,8 +1986,52 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
     xml.close("verbas");
 
     xml.empty_set("apuracoesDeJuros");
-    xml.empty_set("excecoesDaCargaHoraria");
-    xml.empty_set("excecoesDoSabado");
+    if p.excecoes_carga_horaria.is_empty() {
+        xml.empty_set("excecoesDaCargaHoraria");
+    } else {
+        xml.open("excecoesDaCargaHoraria");
+        xml.open("Set");
+        for ex in &p.excecoes_carga_horaria {
+            let di = parse_data_flex(&ex.inicio, false, "excecoes_carga_horaria.inicio")?;
+            let df = parse_data_flex(&ex.fim, true, "excecoes_carga_horaria.fim")?;
+            if df < di {
+                return Err("excecoes_carga_horaria: fim anterior ao início.".into());
+            }
+            let ch = positivo(&ex.carga_horaria, "excecoes_carga_horaria.carga_horaria")?;
+            xml.open("ExcecaoDaCargaHorariaDoCalculo");
+            xml.elem_u64("id", ids.next());
+            xml.elem("versao", "0");
+            xml.internal_ref("calculo", "Calculo", id_calculo);
+            xml.elem_date("dataInicioExcecao", Some(di));
+            xml.elem_date("dataTerminoExcecao", Some(df));
+            xml.elem("valorCargaHoraria", &ch.with_scale(4).to_plain_string());
+            xml.close("ExcecaoDaCargaHorariaDoCalculo");
+        }
+        xml.close("Set");
+        xml.close("excecoesDaCargaHoraria");
+    }
+    if p.excecoes_sabado.is_empty() {
+        xml.empty_set("excecoesDoSabado");
+    } else {
+        xml.open("excecoesDoSabado");
+        xml.open("Set");
+        for ex in &p.excecoes_sabado {
+            let di = parse_data_flex(&ex.inicio, false, "excecoes_sabado.inicio")?;
+            let df = parse_data_flex(&ex.fim, true, "excecoes_sabado.fim")?;
+            if df < di {
+                return Err("excecoes_sabado: fim anterior ao início.".into());
+            }
+            xml.open("ExcecaoDoSabadoDoCalculo");
+            xml.elem_u64("id", ids.next());
+            xml.elem("versao", "0");
+            xml.internal_ref("calculo", "Calculo", id_calculo);
+            xml.elem_date("dataInicioExcecaoSabado", Some(di));
+            xml.elem_date("dataTerminoExcecaoSabado", Some(df));
+            xml.close("ExcecaoDoSabadoDoCalculo");
+        }
+        xml.close("Set");
+        xml.close("excecoesDoSabado");
+    }
 
     // FGTS (obrigatório em configurarCalculoParaDependencias)
     xml.open("fgts");
@@ -1753,6 +2132,9 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
     xml.close("fgts");
 
     // INSS (obrigatório em configurarCalculoParaDependencias; datas NOT NULL no H2)
+    let usar_por_periodo = p.inss_parametros.tipo_aliquota_empregador
+        == TipoAliquotaEmpregador::PorPeriodo
+        || !p.inss_parametros.aliquotas_por_periodos.is_empty();
     xml.open("inss");
     xml.open("Inss");
     xml.elem_u64("id", id_inss);
@@ -1760,16 +2142,29 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
     xml.elem("tipoAliquotaSegurado", "SEGURADO_EMPREGADO");
     xml.elem("aliquotaSeguradoFixa", "null");
     xml.elem_bool("limitarTeto", p.inss_parametros.limitar_teto);
-    xml.elem("tipoAliquotaEmpregador", "FIXA");
-    xml.elem_opt(
-        "aliquotaEmpresaFixa",
-        p.inss_parametros.aliquota_empresa.as_deref(),
+    xml.elem(
+        "tipoAliquotaEmpregador",
+        if usar_por_periodo {
+            "POR_PERIODO"
+        } else {
+            "FIXA"
+        },
     );
-    xml.elem_opt("aliquotaRATFixa", p.inss_parametros.aliquota_rat.as_deref());
-    xml.elem_opt(
-        "aliquotaTerceirosFixa",
-        p.inss_parametros.aliquota_terceiros.as_deref(),
-    );
+    if usar_por_periodo {
+        xml.elem("aliquotaEmpresaFixa", "null");
+        xml.elem("aliquotaRATFixa", "null");
+        xml.elem("aliquotaTerceirosFixa", "null");
+    } else {
+        xml.elem_opt(
+            "aliquotaEmpresaFixa",
+            p.inss_parametros.aliquota_empresa.as_deref(),
+        );
+        xml.elem_opt("aliquotaRATFixa", p.inss_parametros.aliquota_rat.as_deref());
+        xml.elem_opt(
+            "aliquotaTerceirosFixa",
+            p.inss_parametros.aliquota_terceiros.as_deref(),
+        );
+    }
     xml.elem_bool("apurarEmpresaPorAtividade", false);
     xml.elem_bool("apurarRATPorAtividade", false);
     xml.elem_bool("apurarTerceirosPorAtividade", false);
@@ -1779,8 +2174,62 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
         p.inss_parametros.apurar_salarios_pagos,
     );
     xml.internal_ref("calculo", "Calculo", id_calculo);
-    xml.empty_list("aliquotasPorPeriodos");
-    xml.empty_list("periodosComOpcaoSimples");
+    if !usar_por_periodo || p.inss_parametros.aliquotas_por_periodos.is_empty() {
+        xml.empty_list("aliquotasPorPeriodos");
+    } else {
+        xml.open("aliquotasPorPeriodos");
+        xml.open("List");
+        for faixa in &p.inss_parametros.aliquotas_por_periodos {
+            let di = parse_data_flex(&faixa.inicio, false, "aliquotas_por_periodos.inicio")?;
+            let df = parse_data_flex(&faixa.fim, true, "aliquotas_por_periodos.fim")?;
+            if df < di {
+                return Err("aliquotas_por_periodos: fim anterior ao início.".into());
+            }
+            let emp = positivo(&faixa.empresa, "aliquotas_por_periodos.empresa")?;
+            let rat = positivo(&faixa.rat, "aliquotas_por_periodos.rat")?;
+            let ter = positivo(&faixa.terceiros, "aliquotas_por_periodos.terceiros")?;
+            xml.open("AliquotasDoEmpregadorPorPeriodo");
+            xml.elem_u64("id", ids.next());
+            xml.elem("versao", "0");
+            xml.internal_ref("inss", "Inss", id_inss);
+            xml.elem_date("dataInicioPeriodo", Some(di));
+            xml.elem_date("dataTerminoPeriodo", Some(df));
+            xml.elem("aliquotaEmpresa", &emp.with_scale(4).to_plain_string());
+            xml.elem("aliquotaRAT", &rat.with_scale(4).to_plain_string());
+            xml.elem("aliquotaTerceiros", &ter.with_scale(4).to_plain_string());
+            xml.close("AliquotasDoEmpregadorPorPeriodo");
+        }
+        xml.close("List");
+        xml.close("aliquotasPorPeriodos");
+    }
+    let simples_ativos: Vec<&PeriodoSimples> = p
+        .inss_parametros
+        .periodos_simples
+        .iter()
+        .filter(|ps| !ps.anexo_iv)
+        .collect();
+    if simples_ativos.is_empty() {
+        xml.empty_list("periodosComOpcaoSimples");
+    } else {
+        xml.open("periodosComOpcaoSimples");
+        xml.open("List");
+        for ps in simples_ativos {
+            let di = parse_data_flex(&ps.inicio, false, "periodos_simples.inicio")?;
+            let df = parse_data_flex(&ps.fim, true, "periodos_simples.fim")?;
+            if df < di {
+                return Err("periodos_simples: fim anterior ao início.".into());
+            }
+            xml.open("PeriodoDoINSSComOpcaoSimples");
+            xml.elem_u64("id", ids.next());
+            xml.elem("versao", "0");
+            xml.internal_ref("inss", "Inss", id_inss);
+            xml.elem_date("dataInicioSimples", Some(di));
+            xml.elem_date("dataTerminoSimples", Some(df));
+            xml.close("PeriodoDoINSSComOpcaoSimples");
+        }
+        xml.close("List");
+        xml.close("periodosComOpcaoSimples");
+    }
     xml.open("inssSobreSalariosDevidos");
     xml.open("InssSobreSalariosDevidos");
     xml.elem_u64("id", id_inss_dev);
@@ -1901,7 +2350,32 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
         p.atualizacao.juros_fase_pre_judicial,
     );
     xml.elem_bool("combinarOutroJuros", combinar_juros);
-    xml.elem("listaDeExcecaoDeJurosDaAtualizacao", "null");
+    if p.atualizacao.excecoes_juros.is_empty() {
+        xml.elem("listaDeExcecaoDeJurosDaAtualizacao", "null");
+    } else {
+        xml.open("listaDeExcecaoDeJurosDaAtualizacao");
+        xml.open("Set");
+        for ex in &p.atualizacao.excecoes_juros {
+            let di = parse_data_flex(&ex.inicio, false, "excecoes_juros.inicio")?;
+            let df = parse_data_flex(&ex.fim, true, "excecoes_juros.fim")?;
+            if df < di {
+                return Err("excecoes_juros: fim anterior ao início.".into());
+            }
+            xml.open("ExcecaoDeJurosDaAtualizacao");
+            xml.elem_u64("id", ids.next());
+            xml.elem("versao", "0");
+            xml.internal_ref(
+                "parametrosDeAtualizacao",
+                "ParametrosDeAtualizacao",
+                id_param_at,
+            );
+            xml.elem_date("dataInicio", Some(di));
+            xml.elem_date("dataFim", Some(df));
+            xml.close("ExcecaoDeJurosDaAtualizacao");
+        }
+        xml.close("Set");
+        xml.close("listaDeExcecaoDeJurosDaAtualizacao");
+    }
     xml.elem("baseDeJurosDasVerbas", "VERBA_INSS");
     xml.elem(
         "indiceDeCorrecaoDoFGTS",
@@ -1921,12 +2395,14 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
     xml.elem("indiceDeCorrecaoDasCustas", "UTILIZAR_INDICE_TRABALHISTA");
     xml.elem("outroIndiceDeCorrecaoDasCustas", "null");
     xml.elem_bool("jurosDeCustas", false);
-    xml.elem_bool("correcaoTrabalhistaDosSalariosDevidosDoINSS", true);
+    let lei_11941 = p.inss_parametros.aplicar_lei_11941;
+    let lei_11941_multa = lei_11941 && p.inss_parametros.aplicar_multa_lei_11941;
+    xml.elem_bool("correcaoTrabalhistaDosSalariosDevidosDoINSS", !lei_11941);
     xml.elem_bool("jurosTrabalhistasDosSalariosDevidosDoINSS", false);
     xml.elem("aplicarAteDosSalariosDevidosDoINSS", "null");
-    xml.elem_bool("correcaoPrevidenciariaDosSalariosDevidosDoINSS", false);
-    xml.elem_bool("jurosPrevidenciariosDosSalariosDevidosDoINSS", false);
-    xml.elem_bool("aplicarMultaDosSalariosDevidosDoINSS", false);
+    xml.elem_bool("correcaoPrevidenciariaDosSalariosDevidosDoINSS", lei_11941);
+    xml.elem_bool("jurosPrevidenciariosDosSalariosDevidosDoINSS", lei_11941);
+    xml.elem_bool("aplicarMultaDosSalariosDevidosDoINSS", lei_11941_multa);
     xml.elem("tipoDeMultaDosSalariosDevidosDoINSS", "URBANA");
     xml.elem("pagamentoDaMultaDosSalariosDevidosDoINSS", "INTEGRAL");
     xml.elem("salarioDevidoFormaAplicacao", "null");
@@ -2101,7 +2577,10 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
         p.irpf_parametros.incidir_sobre_juros_mora,
     );
     xml.elem_bool("cobrarDoReclamado", false);
-    xml.elem_bool("considerarTributacaoExclusiva", false);
+    xml.elem_bool(
+        "considerarTributacaoExclusiva",
+        p.irpf_parametros.tributacao_exclusiva,
+    );
     xml.elem_bool("considerarTributacaoEmSeparado", false);
     xml.elem_bool("regimeDeCaixa", false);
     xml.elem_bool(
@@ -2111,7 +2590,10 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
     xml.elem_bool("deduzirPrevidenciaPrivada", true);
     xml.elem_bool("deduzirPensaoAlimenticia", true);
     xml.elem_bool("deduzirHonorariosDevidosPeloReclamante", true);
-    xml.elem_bool("aposentadoMaiorQue65Anos", false);
+    xml.elem_bool(
+        "aposentadoMaiorQue65Anos",
+        p.irpf_parametros.aposentado_maior_65,
+    );
     xml.elem_bool("possuiDependentes", p.irpf_parametros.dependentes > 0);
     xml.elem(
         "quantidadeDependentes",
@@ -2202,7 +2684,28 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
     xml.internal_ref("calculo", "Calculo", id_calculo);
     xml.empty_set("autosJudiciais");
     xml.empty_set("armazenamentos");
-    xml.empty_set("custasPagasDoReclamado");
+    if p.custas_parametros.custas_pagas_reclamado.is_empty() {
+        xml.empty_set("custasPagasDoReclamado");
+    } else {
+        xml.open("custasPagasDoReclamado");
+        xml.open("Set");
+        for cp in &p.custas_parametros.custas_pagas_reclamado {
+            let dt = parse_data(&cp.data, "custas_pagas_reclamado.data")?;
+            let val = positivo(&cp.valor, "custas_pagas_reclamado.valor")?;
+            xml.open("CustaPaga");
+            xml.elem_u64("id", ids.next());
+            xml.internal_ref("custasJudiciais", "CustasJudiciais", id_custas);
+            xml.elem("versao", "0");
+            xml.elem("tipoDePagante", "RECLAMADO");
+            xml.elem("valor", &val.with_scale(2).to_plain_string());
+            xml.elem_date("dataVencimento", Some(dt));
+            xml.elem("indiceCorrecao", "null");
+            xml.elem("taxaJuros", "null");
+            xml.close("CustaPaga");
+        }
+        xml.close("Set");
+        xml.close("custasPagasDoReclamado");
+    }
     xml.empty_set("custasPagasDoReclamante");
     xml.close("CustasJudiciais");
     xml.close("custasJudiciais");
@@ -2297,6 +2800,11 @@ pub fn gerar(p: &ExportarPjc) -> Resultado<PjcGerado> {
         "quantidade_ocorrencias": p.ocorrencias.len(),
         "quantidade_depositos_fgts": p.fgts.len(),
         "quantidade_honorarios": p.honorarios.len(),
+        "quantidade_multas": p.multas.len(),
+        "quantidade_periodos_simples": p.inss_parametros.periodos_simples.len(),
+        "quantidade_aliquotas_empregador": p.inss_parametros.aliquotas_por_periodos.len(),
+        "quantidade_ferias": p.ferias.len(),
+        "quantidade_faltas": p.faltas.len(),
         "principal": apurado["principal"],
         "fgts": apurado["fgts"],
     });

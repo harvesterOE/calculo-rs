@@ -90,6 +90,13 @@ fn exemplos_sao_consistentes_com_a_api() {
                         .starts_with("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><Calculo>")
                 );
             }
+            "falencia_rj" => {
+                assert_eq!(r["tipo"], "recuperacao_judicial");
+                assert_eq!(r["data_evento"], "2026-06-15");
+                assert!(r["sem_limitacao"]["total_principal_e_fgts"].is_string());
+                assert!(r["limitado"]["total_principal_e_fgts"].is_string());
+                assert!(r["diferenca_limitacao"]["total_geral"].is_string());
+            }
             "exportar_pdf" => {
                 assert_eq!(r["formato"], "PDF");
                 assert!(r["paginas"].as_u64().unwrap() >= 1);

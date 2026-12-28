@@ -10,6 +10,7 @@ pub mod beneficios;
 pub mod comparar;
 pub mod conformidade;
 pub mod encargos;
+pub mod falencia;
 pub mod fechamento;
 pub mod horas;
 pub mod importar;

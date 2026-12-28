@@ -8,7 +8,7 @@ Reimplementação independente em **Rust** dos motores de cálculo, apuração d
 
 | Dimensão | PJe-Calc Cidadão 2.16.0 (Java) | `calculo-rs` (Rust) |
 |---|---|---|
-| **Distribuição e arranque** | Instalador x64 de ~282 MB com JDK, servidor web e banco H2 embutido | **Instalador nativo Windows (`calculo-rs-Instalador-0.1.0-x64.exe`)** sem UAC/admin + **App Desktop (`calculo-rs-app.exe`)** + pacote portátil `.zip`, sem JVM, sem banco externo e arranque imediato |
+| **Distribuição e arranque** | Instalador x64 de ~282 MB com JDK, servidor web e banco H2 embutido | **Instalador nativo Windows (`calculo-rs-Instalador-0.2.0-x64.exe`)** sem UAC/admin + **App Desktop (`calculo-rs-app.exe`)** + pacote portátil `.zip`, sem JVM, sem banco externo e arranque imediato |
 | **Interface de usuário** | Telas legadas JSF/RichFaces com preenchimento lento campo a campo e sem colagem em lote | **App Desktop 100% nativo em Rust (`calculo-rs-app.exe` via `eframe`/`egui` GPU)** — **zero Edge/Chrome/WebView2**, layout de 2 painéis focado no **Resumo do Cálculo em tabelas no padrão PJe-Calc com hierarquia contábil em 3 níveis**, memórias expansíveis inline, tema Claro (padrão) e Escuro, fontes Windows nativas (`Segoe UI` + `Cascadia Mono`), **Paleta de Comandos (`Ctrl+K`)**, entrada flexível em formato brasileiro (`dd/mm/aaaa` e `3.000,00`), **importação unificada** (`.pjc`, `.json`, `.csv`/`.tsv`, `Ctrl+I` ou drag-and-drop), 170 modelos TRT8, colagem Excel/CSV e exportação nativa **PDF A4 (`Ctrl+P`) / `.pjc` / JSON v2 / CSV / HTML** ([docs/design-ui.md](docs/design-ui.md)) |
 | **Desempenho das tabelas** | Consultas via ORM/H2 | Pacote oficial `.idc` embutido (34 tabelas, 70.796 registros) com **cache indexado por seção em memória** (`OnceLock`) |
 | **Aritmética exata** | `BigDecimal` com 38 dígitos (`HALF_UP` / `HALF_EVEN`), porém com resquícios de `double` em constantes como `new BigDecimal(0.02d)` em custas | 100% decimal exato (`BigDecimal` 38 dígitos + `HALF_EVEN` nos centavos), **zero `f64`** na entrada ou no cálculo; rejeita perda de precisão JSON |
@@ -31,13 +31,14 @@ Todas as operações compartilham o mesmo contrato JSON na CLI e no servidor MCP
 | `periodos` | Calendário civil, aviso prévio proporcional (30+3/ano até 90), férias, 13º, meses de seguro, **prescrição quinquenal** e carregamento automático de feriados da `TBFERIADO` | [docs/periodos.md](docs/periodos.md) |
 | `tabelas` | Catálogo das 34 tabelas locais, registros por competência e 170 modelos de verbas (`verba:16`) | [docs/tabelas.md](docs/tabelas.md) |
 | `indices` | Acumulação exata de índices oficiais e **fases independentes de correção e juros** (`transicoes` + `fases_juros`: **Lei 14.905/2024 IPCA + Taxa Legal**, juros 1% a.m., TRD Simples, Fazenda Pública 0,5%, SELIC ou taxa fixa) | [docs/indices.md](docs/indices.md) |
-| `encargos` | INSS do empregado (progressivo, pré-03/2020 e **diferença sobre salários pagos — Súmula 368, III, TST**) e IRPF mensal ou **RRA** com dependentes e exclusão de juros (OJ 400 TST) | [docs/encargos.md](docs/encargos.md) |
+| `encargos` | INSS do empregado (progressivo, pré-03/2020 e **diferença sobre salários pagos — Súmula 368, III, TST**), **INSS patronal por período (Simples Nacional parcial/integral, Desoneração da Folha / CPRB, Reoneração Lei 14.973/2024, salários pagos e SELIC/multa Lei 11.941/2009)** e IRPF mensal, **RRA**, **tributação exclusiva do 13º** e **isenção adicional de aposentado >= 65 anos** (sem juros OJ 400 TST) | [docs/encargos.md](docs/encargos.md) |
 | `beneficios` | Salário-família (com proporcionalidade de admissão/demissão), seguro-desemprego e doméstico | [docs/beneficios.md](docs/beneficios.md) |
 | `fechamento` | Multa do FGTS (20%/40% e art. 467), **multas e indenizações (dano moral Súmula 439, litigância de má-fé)**, **honorários sucumbenciais, recíprocos e periciais**, **previdência privada e pensão alimentícia**, custas (2% com piso/teto e complementação OJ 105) e líquido | [docs/fechamento.md](docs/fechamento.md) |
 | `atualizar` | Atualização de liquidação em execução com **cronologia de alvarás, depósitos recursais/judiciais e guias** (SELIC, IPCA + Taxa Legal, IPCA-E, Tabela Única JT) e **Modo Cálculo Externo** | [docs/design-ui.md](docs/design-ui.md) |
 | `conformidade` | Matriz de conformidade e validação automática de cenário frente às OJs da SEEx/TRT4 e Súmulas/OJs do TST | [docs/jurisprudencia.md](docs/jurisprudencia.md) |
 | `lote` | Pipeline de automação com até 32 etapas encadeadas e substituição de referências `$etapa.campo` | — |
-| `exportar_pjc` | Gera documento `.pjc` funcional em `ISO-8859-1` compatível com o PJe-Calc Cidadão 2.16.0 | [docs/pjc.md](docs/pjc.md) |
+| `exportar_pjc` | Gera documento `.pjc` funcional em ZIP/`ISO-8859-1` validado no PJe-Calc Cidadão 2.16.0 (incluindo Simples/Desoneração por período, IRPF 65+/13º, multas, custas pagas, férias/faltas e exceções) | [docs/pjc.md](docs/pjc.md) |
+| `falencia_rj` | Gera e exporta automaticamente **dois cálculos distintos** (com e sem limitação de correção e juros à data da falência ou recuperação judicial — Lei 11.101/2005) | [docs/pjc.md](docs/pjc.md) |
 | `exportar_pdf` | Gera demonstrativo em PDF A4 nativo em Rust puro (Resumo no padrão PJe-Calc + memória detalhada e FGTS, sem navegador) | [docs/design-ui.md](docs/design-ui.md) |
 | `importar_calculo` | Importa cálculo completo de `.pjc`, `.json` (projeto v2, `exportar_pjc` ou `calcular`) ou `.csv`/`.tsv` para edição ou recálculo | [docs/design-ui.md](docs/design-ui.md) |
 | `inspecionar_pjc` | Lê resumo contábil e ocorrências paginadas de um `.pjc` sem expor dados pessoais | [docs/pjc.md](docs/pjc.md) |
@@ -53,7 +54,7 @@ python scripts/empacotar_windows.py
 ```
 
 São produzidos em `dist/`:
-- `calculo-rs-Instalador-0.1.0-x64.exe` — instalador Windows por usuário (`%LOCALAPPDATA%\calculo-rs`, **sem exigir administrador/UAC**) com:
+- `calculo-rs-Instalador-0.2.0-x64.exe` — instalador Windows por usuário (`%LOCALAPPDATA%\calculo-rs`, **sem exigir administrador/UAC**) com:
   - aplicativo desktop **100% nativo em Rust** (`calculo-rs-app.exe`, sem janela de console, **sem Microsoft Edge, Chrome ou WebView2**) com ícone próprio e associação de arquivos `.pjc`;
   - **atualização automática via GitHub Releases** com verificação obrigatória de integridade **SHA-256** (`SHA256SUMS.txt`), substituição segura e reabertura automática;
   - CLI e servidor MCP (`calculo-rs.exe`) adicionados automaticamente ao `PATH` do usuário;
@@ -61,7 +62,7 @@ São produzidos em `dist/`:
   - integração de arquivos `.pjc` no Windows Explorer (**"Abrir e Auditar no calculo-rs"** e "Abrir com...");
   - desinstalador limpo em **Configurações > Aplicativos Instalados** (`desinstalar.exe --desinstalar`);
   - suporte a instalação/atualização/remoção silenciosa (`--silencioso`, `--pasta <dir>`, `--aguardar-pid <pid>`, `--reabrir`, `--desinstalar`).
-- `calculo-rs-0.1.0-windows-x64-portatil.zip` — versão portátil pronta para descompactar e executar.
+- `calculo-rs-0.2.0-windows-x64-portatil.zip` — versão portátil pronta para descompactar e executar.
 - `SHA256SUMS.txt` — checksums SHA-256 dos artefatos.
 
 ### Atualização automática (GUI e CLI)

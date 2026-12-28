@@ -362,6 +362,15 @@ impl NativeApp {
                                         self.state.dialog_salvar_pdf();
                                         ui.close();
                                     }
+                                    if ui
+                                        .button("Falência / RJ — exportar 2 cálculos...")
+                                        .clicked()
+                                    {
+                                        self.state.falencia_ativo = true;
+                                        self.state.view = View::CorrecaoJuros;
+                                        self.state.run_falencia_comparativo(true);
+                                        ui.close();
+                                    }
                                     if ui.button("Salvar relatório HTML").clicked() {
                                         self.state.dialog_salvar_relatorio();
                                         ui.close();
@@ -735,6 +744,11 @@ impl NativeApp {
                         "Aplicar Lei 14.905/2024 — IPCA + Taxa Legal (SEEx/TRT4)",
                         "",
                     ),
+                    (
+                        "falencia_rj",
+                        "Falência / Recuperação Judicial — exportar 2 cálculos (com e sem limitação)",
+                        "",
+                    ),
                     ("feriados", "Carregar feriados oficiais (TBFERIADO)", ""),
                     ("exportar_pdf", "Exportar demonstrativo em PDF", "Ctrl+P"),
                     ("exportar_pjc", "Exportar arquivo .pjc", "Ctrl+E"),
@@ -846,6 +860,11 @@ impl NativeApp {
                     self.state.verba_modo = state::VerbaModo::CartaoPonto;
                 }
                 "lei_14905" => self.state.aplicar_preset_lei_14905(),
+                "falencia_rj" => {
+                    self.state.falencia_ativo = true;
+                    self.state.view = View::CorrecaoJuros;
+                    self.state.run_falencia_comparativo(true);
+                }
                 "feriados" => self.state.carregar_feriados_oficiais(),
                 "exportar_pdf" => self.state.dialog_salvar_pdf(),
                 "exportar_pjc" => self.state.dialog_salvar_pjc(),

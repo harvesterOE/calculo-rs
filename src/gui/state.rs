@@ -8,6 +8,11 @@ use crate::{
     auditoria::{self, ConsultaPjc},
     autoupdate::{self, InfoAtualizacao, ProgressoDownload, ResultadoDownload},
     comparar,
+    encargos::{
+        self, CompetenciaInssPatronal, ConfigInssPatronal, PeriodoAliquotaEmpregador,
+        PeriodoSimples, TipoAliquotaEmpregador,
+    },
+    falencia::{self, RequisicaoFalencia, TipoInsolvencia},
     fechamento::{DevedorItem, ItemHonorarioFechamento, ItemMultaFechamento, TipoHonorarioItem},
     gui::{
         history::{self, RegistroHistorico},
@@ -27,7 +32,10 @@ use crate::{
     motor::{calcular_devido, centavos, contexto, reais},
     pdf_export::{self, LinhaFgtsPdf, LinhaOcorrenciaPdf, LinhaVerbaResumoPdf, RelatorioPdf},
     periodos,
-    pjc_export::{self, AvisoPreExportacao, CAPITAIS_PJECALC},
+    pjc_export::{
+        self, AvisoPreExportacao, CAPITAIS_PJECALC, ExcecaoCargaHorariaPjc, FeriasPjc,
+        PeriodoDatasPjc,
+    },
     tabelas::Pacote,
 };
 use bigdecimal::{BigDecimal as D, Zero};
@@ -822,7 +830,38 @@ pub struct AppState {
     pub enc_outras: String,
     pub enc_deduz_inss: bool,
     pub enc_inc_juros: bool,
+    pub enc_trib_excl_13: bool,
+    pub enc_apos_65: bool,
     pub inss_pat_pct: String,
+    pub inss_tipo_emp: TipoAliquotaEmpregador,
+    pub inss_emp_pct: String,
+    pub inss_rat_pct: String,
+    pub inss_terc_pct: String,
+    pub inss_periodos_simples: Vec<PeriodoSimples>,
+    pub inss_aliquotas_periodos: Vec<PeriodoAliquotaEmpregador>,
+    pub inss_apurar_salarios_pagos: bool,
+    pub inss_aplicar_lei_11941: bool,
+    pub inss_aplicar_multa_lei_11941: bool,
+    pub last_inss_patronal: Option<Value>,
+    pub simples_ini: String,
+    pub simples_fim: String,
+    pub simples_anexo_iv: bool,
+    pub pat_per_ini: String,
+    pub pat_per_fim: String,
+    pub pat_per_emp: String,
+    pub pat_per_rat: String,
+    pub pat_per_terc: String,
+    pub pat_per_desc: String,
+    pub excecoes_carga_horaria: Vec<ExcecaoCargaHorariaPjc>,
+    pub excecoes_sabado: Vec<PeriodoDatasPjc>,
+    pub excecoes_juros: Vec<PeriodoDatasPjc>,
+    pub ferias_periodos_pjc: Vec<FeriasPjc>,
+    pub falencia_ativo: bool,
+    pub falencia_tipo: TipoInsolvencia,
+    pub falencia_data: String,
+    pub falencia_excluir_pos: bool,
+    pub last_falencia: Option<Value>,
+    pub err_falencia: Option<String>,
     pub last_encargos: Option<Value>,
     pub err_encargos: Option<String>,
 
@@ -1220,7 +1259,38 @@ impl AppState {
             enc_outras: "0.00".into(),
             enc_deduz_inss: true,
             enc_inc_juros: false,
+            enc_trib_excl_13: false,
+            enc_apos_65: false,
             inss_pat_pct: "23".into(),
+            inss_tipo_emp: TipoAliquotaEmpregador::Fixa,
+            inss_emp_pct: "20".into(),
+            inss_rat_pct: "3".into(),
+            inss_terc_pct: "0".into(),
+            inss_periodos_simples: Vec::new(),
+            inss_aliquotas_periodos: Vec::new(),
+            inss_apurar_salarios_pagos: false,
+            inss_aplicar_lei_11941: false,
+            inss_aplicar_multa_lei_11941: false,
+            last_inss_patronal: None,
+            simples_ini: "2025-01-01".into(),
+            simples_fim: "2025-12-31".into(),
+            simples_anexo_iv: false,
+            pat_per_ini: "2025-01-01".into(),
+            pat_per_fim: "2025-12-31".into(),
+            pat_per_emp: "0".into(),
+            pat_per_rat: "2".into(),
+            pat_per_terc: "5.8".into(),
+            pat_per_desc: "Desoneração da folha (CPRB)".into(),
+            excecoes_carga_horaria: Vec::new(),
+            excecoes_sabado: Vec::new(),
+            excecoes_juros: Vec::new(),
+            ferias_periodos_pjc: Vec::new(),
+            falencia_ativo: false,
+            falencia_tipo: TipoInsolvencia::RecuperacaoJudicial,
+            falencia_data: "2026-06-15".into(),
+            falencia_excluir_pos: false,
+            last_falencia: None,
+            err_falencia: None,
             last_encargos: None,
             err_encargos: None,
 
@@ -2931,7 +3001,7 @@ impl AppState {
         let parse_d = |s: &str| s.trim().parse::<D>().unwrap_or_else(|_| D::zero());
         let mut por_mes_inss: BTreeMap<(String, bool), D> = BTreeMap::new();
         let mut por_mes_irpf: BTreeMap<(String, bool), D> = BTreeMap::new();
-        let mut base_pat_corr = D::zero();
+        let mut por_mes_pat_corr: BTreeMap<String, D> = BTreeMap::new();
 
         for (row, res) in self.calc_rows.iter().zip(ocorrs.iter()) {
             let dif = parse_d(res["diferenca"].as_str().unwrap_or("0"));
@@ -2941,7 +3011,7 @@ impl AppState {
                 .unwrap_or_else(|| row.competencia.trim().to_owned());
             if row.inc_inss && dif > D::zero() {
                 *por_mes_inss.entry((comp.clone(), eh_13)).or_default() += &dif;
-                base_pat_corr += &corr;
+                *por_mes_pat_corr.entry(comp.clone()).or_default() += &corr;
             }
             if row.inc_irpf && dif > D::zero() {
                 *por_mes_irpf.entry((comp, eh_13)).or_default() += &dif;
@@ -2975,17 +3045,22 @@ impl AppState {
             } else {
                 self.enc_comp.as_str()
             };
+            let eh_13_excl = k.1 && self.enc_trib_excl_13;
             let mut payload = json!({
                 "competencia": comp,
                 "base_inss": b_inss,
-                "bruto_irpf": b_irpf,
+                "bruto_irpf": if eh_13_excl { "0.00".into() } else { b_irpf.clone() },
                 "juros_mora": "0.00",
                 "incluir_juros_no_irpf": self.enc_inc_juros,
                 "deduzir_inss": self.enc_deduz_inss,
                 "dependentes": deps,
+                "aposentado_maior_65": self.enc_apos_65,
                 "outras_deducoes": "0.00",
                 "meses_rra": 1,
             });
+            if eh_13_excl {
+                payload["bruto_decimo_terceiro"] = json!(b_irpf);
+            }
             // Súmula 368, III, TST: nas competências mensais normais, deduz o INSS já retido
             // sobre salários pagos do Histórico Salarial (respeitando faixa marginal e teto RGPS).
             if !k.1
@@ -2995,18 +3070,80 @@ impl AppState {
                 payload["salario_pago_inss"] = json!(sal_pago);
             }
             if let Ok(r) = self.ctx.executar("encargos", payload) {
-                total_inss += parse_d(r["inss"]["contribuicao"].as_str().unwrap_or("0"));
-                total_irpf += parse_d(r["irpf"]["devido"].as_str().unwrap_or("0"));
+                let inss_mes = parse_d(r["inss"]["contribuicao"].as_str().unwrap_or("0"));
+                total_inss += &inss_mes;
+                if eh_13_excl {
+                    // Recalcula tributação exclusiva do 13º deduzindo o INSS do próprio 13º se habilitado
+                    if self.enc_deduz_inss && inss_mes > D::zero() {
+                        let p13 = json!({
+                            "competencia": comp,
+                            "base_inss": "0.00",
+                            "bruto_irpf": "0.00",
+                            "deduzir_inss": false,
+                            "dependentes": deps,
+                            "aposentado_maior_65": self.enc_apos_65,
+                            "bruto_decimo_terceiro": b_irpf,
+                            "inss_decimo_terceiro": reais(&inss_mes),
+                        });
+                        if let Ok(r13) = self.ctx.executar("encargos", p13) {
+                            total_irpf += parse_d(
+                                r13["irpf_decimo_terceiro_exclusivo"]["devido"]
+                                    .as_str()
+                                    .unwrap_or("0"),
+                            );
+                        }
+                    } else {
+                        total_irpf += parse_d(
+                            r["irpf_decimo_terceiro_exclusivo"]["devido"]
+                                .as_str()
+                                .unwrap_or("0"),
+                        );
+                    }
+                } else {
+                    total_irpf += parse_d(r["irpf"]["devido"].as_str().unwrap_or("0"));
+                }
                 ultimo_enc = Some(r);
             }
         }
 
-        let pct_pat = normalizar_decimal_br(&self.inss_pat_pct)
-            .parse::<D>()
-            .unwrap_or_else(|_| D::from(23))
-            .max(D::zero())
-            .min(D::from(50));
-        let pat_val = centavos(&contexto(&base_pat_corr * &pct_pat / 100));
+        // Apuração patronal competência a competência (Simples Nacional, Desoneração/CPRB,
+        // alíquotas por período, salários pagos e SELIC/multa da Lei 11.941/2009).
+        let cfg_pat = self.config_inss_patronal();
+        let mut itens_pat: Vec<CompetenciaInssPatronal> = Vec::new();
+        for (comp, base_corr) in &por_mes_pat_corr {
+            if comp.len() != 7 {
+                continue;
+            }
+            let base_pago = if cfg_pat.apurar_sobre_salarios_pagos {
+                self.salario_historico_mes(comp, true, false)
+                    .unwrap_or_else(|| "0.00".into())
+            } else {
+                "0.00".into()
+            };
+            itens_pat.push(CompetenciaInssPatronal {
+                competencia: comp.clone(),
+                base_salarios_devidos: reais(&centavos(base_corr)),
+                base_salarios_pagos: base_pago,
+            });
+        }
+        let pat_val = if let Ok(pacote) = self.ctx.pacote_tabelas()
+            && !itens_pat.is_empty()
+            && let Ok(res_pat) =
+                encargos::apurar_inss_patronal_por_competencias(&cfg_pat, &itens_pat, pacote)
+        {
+            let tot = res_pat.total_patronal_com_encargos();
+            self.last_inss_patronal = Some(res_pat.to_json());
+            tot
+        } else {
+            self.last_inss_patronal = None;
+            let base_pat_corr: D = por_mes_pat_corr.values().cloned().sum();
+            let pct_pat = normalizar_decimal_br(&self.inss_pat_pct)
+                .parse::<D>()
+                .unwrap_or_else(|_| D::from(23))
+                .max(D::zero())
+                .min(D::from(50));
+            centavos(&contexto(&base_pat_corr * &pct_pat / 100))
+        };
 
         self.fec_inss_rec = reais(&centavos(&total_inss));
         self.fec_irpf = reais(&centavos(&total_irpf));
@@ -6010,6 +6147,55 @@ Data;E1;S1;E2;S2
             json!(ind_pjc(&self.idx_combinar))
         };
 
+        let multas_pjc: Vec<Value> = self
+            .multas_indenizacoes
+            .iter()
+            .filter_map(|m| {
+                let v = normalizar_decimal_br(&m.valor_corrigido);
+                let ok = v.parse::<D>().ok().is_some_and(|d| d > D::zero());
+                ok.then(|| {
+                    json!({
+                        "descricao": m.descricao,
+                        "valor": v,
+                        "devedor": match m.devedor {
+                            DevedorItem::Reclamado => "reclamado",
+                            DevedorItem::Reclamante => "reclamante",
+                        },
+                        "aplicar_juros": normalizar_decimal_br(&m.juros_mora).parse::<D>().ok().is_some_and(|d| d > D::zero()),
+                    })
+                })
+            })
+            .collect();
+        let custas_pagas_pjc: Vec<Value> = {
+            let cp = normalizar_decimal_br(&self.fec_custas_pagas);
+            if cp.parse::<D>().ok().is_some_and(|d| d > D::zero()) {
+                let dt = normalizar_data_br(&self.ajuizamento);
+                vec![json!({
+                    "data": if dt.len() == 10 { dt } else { "2026-01-01".into() },
+                    "valor": cp,
+                })]
+            } else {
+                Vec::new()
+            }
+        };
+        let faltas_pjc: Vec<Value> = self
+            .faltas_csv
+            .split([',', ';', '\n'])
+            .map(|s| normalizar_data_br(s.trim()))
+            .filter(|s| s.len() == 10)
+            .map(|d| {
+                json!({
+                    "inicio": d,
+                    "fim": d,
+                    "justificada": false,
+                })
+            })
+            .collect();
+        let cfg_inss = self.config_inss_patronal();
+        let emp_fix = normalizar_decimal_br(&cfg_inss.aliquota_empresa);
+        let rat_fix = normalizar_decimal_br(&cfg_inss.aliquota_rat);
+        let ter_fix = normalizar_decimal_br(&cfg_inss.aliquota_terceiros);
+
         let val = json!({
             "admissao": self.admissao.trim(),
             "demissao": if self.demissao.trim().is_empty() { Value::Null } else { json!(self.demissao.trim()) },
@@ -6032,6 +6218,7 @@ Data;E1;S1;E2;S2
                 "combinacoes_indices": combs_ind,
                 "juros": juros_base,
                 "combinacoes_juros": combs_jur,
+                "excecoes_juros": self.excecoes_juros,
                 "juros_fase_pre_judicial": juros_pre,
                 "sem_juros_apos_marco": self.pjc_sem_juros_selic,
                 "ignorar_taxa_negativa": self.idx_sem_neg,
@@ -6046,16 +6233,38 @@ Data;E1;S1;E2;S2
                 "multa_art_467": self.fec_467,
                 "compor_principal": self.fec_fgts_comp,
             },
+            "inss_parametros": {
+                "apurar_segurado": true,
+                "cobrar_reclamante": true,
+                "limitar_teto": true,
+                "tipo_aliquota_empregador": cfg_inss.tipo,
+                "aliquota_empresa": if emp_fix.is_empty() { Value::Null } else { json!(emp_fix) },
+                "aliquota_rat": if rat_fix.is_empty() { Value::Null } else { json!(rat_fix) },
+                "aliquota_terceiros": if ter_fix.is_empty() || ter_fix == "0" || ter_fix == "0.00" { Value::Null } else { json!(ter_fix) },
+                "periodos_simples": cfg_inss.periodos_simples,
+                "aliquotas_por_periodos": cfg_inss.aliquotas_por_periodos,
+                "apurar_salarios_pagos": cfg_inss.apurar_sobre_salarios_pagos,
+                "aplicar_lei_11941": cfg_inss.aplicar_lei_11941,
+                "aplicar_multa_lei_11941": cfg_inss.aplicar_multa_lei_11941,
+            },
             "irpf_parametros": {
                 "apurar": true,
                 "incidir_sobre_juros_mora": self.enc_inc_juros,
                 "deduzir_inss_reclamante": self.enc_deduz_inss,
+                "tributacao_exclusiva": self.enc_trib_excl_13,
+                "aposentado_maior_65": self.enc_apos_65,
                 "dependentes": self.enc_deps.trim().parse::<u16>().unwrap_or(0),
             },
             "custas_parametros": {
                 "calcular_reclamado": self.fec_custas,
+                "custas_pagas_reclamado": custas_pagas_pjc,
             },
             "honorarios": honorarios,
+            "multas": multas_pjc,
+            "ferias": self.ferias_periodos_pjc,
+            "faltas": faltas_pjc,
+            "excecoes_carga_horaria": self.excecoes_carga_horaria,
+            "excecoes_sabado": self.excecoes_sabado,
         });
         serde_path_to_error::deserialize(val).map_err(|e| format!("Parâmetro inválido: {e}"))
     }
@@ -6357,6 +6566,9 @@ Data;E1;S1;E2;S2
                 feriados_csv: self.feriados_csv.clone(),
                 faltas_csv: self.faltas_csv.clone(),
                 dia_fechamento_mes: self.jornada.dia_fechamento_mes,
+                excecoes_carga_horaria: self.excecoes_carga_horaria.clone(),
+                excecoes_sabado: self.excecoes_sabado.clone(),
+                ferias_periodos: self.ferias_periodos_pjc.clone(),
             },
             atualizacao: AtualizacaoImportada {
                 indice_principal: self.idx_indice.clone(),
@@ -6369,13 +6581,25 @@ Data;E1;S1;E2;S2
                 sem_juros_selic: self.pjc_sem_juros_selic,
                 fases_indices: self.idx_transicoes.clone(),
                 fases_juros: self.juros_fases.clone(),
+                excecoes_juros: self.excecoes_juros.clone(),
             },
             encargos: EncargosImportados {
                 automatico: self.enc_auto,
                 inss_patronal_pct: self.inss_pat_pct.clone(),
+                tipo_aliquota_empregador: self.inss_tipo_emp,
+                inss_empresa_pct: self.inss_emp_pct.clone(),
+                inss_rat_pct: self.inss_rat_pct.clone(),
+                inss_terceiros_pct: self.inss_terc_pct.clone(),
+                periodos_simples: self.inss_periodos_simples.clone(),
+                aliquotas_por_periodos: self.inss_aliquotas_periodos.clone(),
+                apurar_salarios_pagos: self.inss_apurar_salarios_pagos,
+                aplicar_lei_11941: self.inss_aplicar_lei_11941,
+                aplicar_multa_lei_11941: self.inss_aplicar_multa_lei_11941,
                 dependentes_irpf: self.enc_deps.clone(),
                 deduzir_inss_irpf: self.enc_deduz_inss,
                 incluir_juros_irpf: self.enc_inc_juros,
+                tributacao_exclusiva_13: self.enc_trib_excl_13,
+                aposentado_maior_65: self.enc_apos_65,
                 meses_rra: self.enc_rra.clone(),
             },
             fechamento: FechamentoImportado {
@@ -6451,6 +6675,9 @@ Data;E1;S1;E2;S2
         self.zerar_negativo_padrao = imp.contrato.zerar_negativo;
         self.feriados_csv = imp.contrato.feriados_csv;
         self.faltas_csv = imp.contrato.faltas_csv;
+        self.excecoes_carga_horaria = imp.contrato.excecoes_carga_horaria;
+        self.excecoes_sabado = imp.contrato.excecoes_sabado;
+        self.ferias_periodos_pjc = imp.contrato.ferias_periodos;
         let df = imp.contrato.dia_fechamento_mes.clamp(1, 31);
         self.jornada.dia_fechamento_mes = df;
         self.jornada.dia_fechamento_txt = df.to_string();
@@ -6466,6 +6693,7 @@ Data;E1;S1;E2;S2
         self.pjc_sem_juros_selic = imp.atualizacao.sem_juros_selic;
         self.idx_transicoes = imp.atualizacao.fases_indices;
         self.juros_fases = imp.atualizacao.fases_juros;
+        self.excecoes_juros = imp.atualizacao.excecoes_juros;
         self.idx_lei_14905 = self
             .juros_fases
             .iter()
@@ -6476,9 +6704,20 @@ Data;E1;S1;E2;S2
 
         self.enc_auto = imp.encargos.automatico;
         self.inss_pat_pct = imp.encargos.inss_patronal_pct;
+        self.inss_tipo_emp = imp.encargos.tipo_aliquota_empregador;
+        self.inss_emp_pct = imp.encargos.inss_empresa_pct;
+        self.inss_rat_pct = imp.encargos.inss_rat_pct;
+        self.inss_terc_pct = imp.encargos.inss_terceiros_pct;
+        self.inss_periodos_simples = imp.encargos.periodos_simples;
+        self.inss_aliquotas_periodos = imp.encargos.aliquotas_por_periodos;
+        self.inss_apurar_salarios_pagos = imp.encargos.apurar_salarios_pagos;
+        self.inss_aplicar_lei_11941 = imp.encargos.aplicar_lei_11941;
+        self.inss_aplicar_multa_lei_11941 = imp.encargos.aplicar_multa_lei_11941;
         self.enc_deps = imp.encargos.dependentes_irpf;
         self.enc_deduz_inss = imp.encargos.deduzir_inss_irpf;
         self.enc_inc_juros = imp.encargos.incluir_juros_irpf;
+        self.enc_trib_excl_13 = imp.encargos.tributacao_exclusiva_13;
+        self.enc_apos_65 = imp.encargos.aposentado_maior_65;
         self.enc_rra = imp.encargos.meses_rra;
 
         self.fec_aliq_multa = imp.fechamento.aliquota_multa_fgts;
@@ -6789,6 +7028,352 @@ Data;E1;S1;E2;S2
             ocorrencias,
             depositos_fgts,
         }
+    }
+
+    pub fn config_inss_patronal(&self) -> ConfigInssPatronal {
+        let emp = normalizar_decimal_br(&self.inss_emp_pct);
+        let rat = normalizar_decimal_br(&self.inss_rat_pct);
+        let ter = normalizar_decimal_br(&self.inss_terc_pct);
+        let dliq = normalizar_data_br(&self.data_liquidacao);
+        ConfigInssPatronal {
+            tipo: self.inss_tipo_emp,
+            aliquota_empresa: if emp.is_empty() { "20".into() } else { emp },
+            aliquota_rat: if rat.is_empty() { "3".into() } else { rat },
+            aliquota_terceiros: if ter.is_empty() { "0".into() } else { ter },
+            periodos_simples: self.inss_periodos_simples.clone(),
+            aliquotas_por_periodos: self.inss_aliquotas_periodos.clone(),
+            apurar_sobre_salarios_pagos: self.inss_apurar_salarios_pagos,
+            aplicar_lei_11941: self.inss_aplicar_lei_11941,
+            aplicar_multa_lei_11941: self.inss_aplicar_multa_lei_11941,
+            data_liquidacao: (dliq.len() == 10).then_some(dliq),
+        }
+    }
+
+    pub fn sync_inss_pat_total_str(&mut self) {
+        let s = [&self.inss_emp_pct, &self.inss_rat_pct, &self.inss_terc_pct]
+            .iter()
+            .filter_map(|v| normalizar_decimal_br(v).parse::<D>().ok())
+            .fold(D::zero(), |acc, x| acc + x);
+        self.inss_pat_pct = s.normalized().to_plain_string();
+    }
+
+    pub fn aplicar_preset_simples_integral(&mut self) {
+        let ini = normalizar_data_br(&self.admissao);
+        let fim = {
+            let d = normalizar_data_br(&self.demissao);
+            if d.len() == 10 {
+                d
+            } else {
+                normalizar_data_br(&self.data_liquidacao)
+            }
+        };
+        self.inss_periodos_simples = vec![PeriodoSimples {
+            inicio: if ini.len() == 10 {
+                ini
+            } else {
+                "2020-01-01".into()
+            },
+            fim: if fim.len() == 10 {
+                fim
+            } else {
+                "2099-12-31".into()
+            },
+            anexo_iv: false,
+        }];
+        self.sync_auto_encargos();
+        self.run_fechamento(true);
+        self.notify(
+            "Simples Nacional aplicado ao vínculo inteiro (Empresa, RAT e Terceiros zerados).",
+            false,
+        );
+    }
+
+    pub fn aplicar_preset_desoneracao_plena(&mut self) {
+        let ini = normalizar_data_br(&self.admissao);
+        let fim = {
+            let d = normalizar_data_br(&self.demissao);
+            if d.len() == 10 {
+                d
+            } else {
+                normalizar_data_br(&self.data_liquidacao)
+            }
+        };
+        let rat = normalizar_decimal_br(&self.inss_rat_pct);
+        let ter = normalizar_decimal_br(&self.inss_terc_pct);
+        self.inss_tipo_emp = TipoAliquotaEmpregador::PorPeriodo;
+        self.inss_aliquotas_periodos = vec![PeriodoAliquotaEmpregador {
+            inicio: if ini.len() == 10 {
+                ini
+            } else {
+                "2020-01-01".into()
+            },
+            fim: if fim.len() == 10 {
+                fim
+            } else {
+                "2099-12-31".into()
+            },
+            empresa: "0".into(),
+            rat: if rat.is_empty() { "3".into() } else { rat },
+            terceiros: if ter.is_empty() { "5.8".into() } else { ter },
+            descricao: Some("Desoneração plena (CPRB — Lei 12.546/2011)".into()),
+        }];
+        self.sync_auto_encargos();
+        self.run_fechamento(true);
+        self.notify(
+            "Desoneração plena da folha aplicada (Empresa 0%, mantendo RAT e Terceiros).",
+            false,
+        );
+    }
+
+    pub fn aplicar_preset_reoneracao_14973(&mut self) {
+        let rat = normalizar_decimal_br(&self.inss_rat_pct);
+        let ter = normalizar_decimal_br(&self.inss_terc_pct);
+        self.inss_tipo_emp = TipoAliquotaEmpregador::PorPeriodo;
+        self.inss_aliquotas_periodos = encargos::preset_reoneracao_lei_14973(
+            if rat.is_empty() { "3" } else { &rat },
+            if ter.is_empty() { "5.8" } else { &ter },
+        );
+        self.sync_auto_encargos();
+        self.run_fechamento(true);
+        self.notify(
+            "Reoneração gradual Lei 14.973/2024 aplicada (5% em 2025, 10% em 2026, 15% em 2027, 20% em 2028+).",
+            false,
+        );
+    }
+
+    pub fn run_falencia_comparativo(&mut self, silent: bool) {
+        let data_ev = normalizar_data_br(&self.falencia_data);
+        if data_ev.len() != 10 {
+            let msg =
+                "Informe a data da falência ou recuperação judicial (dd/mm/aaaa ou aaaa-mm-dd)."
+                    .to_owned();
+            self.err_falencia = Some(msg.clone());
+            if !silent {
+                self.notify(msg, true);
+            }
+            return;
+        }
+        let pjc_req = match self.build_pjc_request() {
+            Ok(r) => r,
+            Err(e) => {
+                self.err_falencia = Some(e.clone());
+                if !silent {
+                    self.notify(e, true);
+                }
+                return;
+            }
+        };
+        let pacote = match self.ctx.pacote_tabelas() {
+            Ok(p) => p,
+            Err(e) => {
+                self.err_falencia = Some(e.clone());
+                if !silent {
+                    self.notify(e, true);
+                }
+                return;
+            }
+        };
+        let req = RequisicaoFalencia {
+            tipo: self.falencia_tipo,
+            data_evento: data_ev,
+            calculo: pjc_req,
+            recalcular_indices: true,
+            excluir_parcelas_pos_evento: self.falencia_excluir_pos,
+        };
+        match falencia::gerar_par_calculos(&req, pacote) {
+            Ok(par) => {
+                self.last_falencia = Some(par.resumo_json);
+                self.err_falencia = None;
+                if !silent {
+                    self.notify(
+                        format!(
+                            "Comparativo {} gerado (com e sem limitação à data {}).",
+                            self.falencia_tipo.rotulo(),
+                            self.falencia_data
+                        ),
+                        false,
+                    );
+                }
+            }
+            Err(e) => {
+                self.err_falencia = Some(e.clone());
+                if !silent {
+                    self.notify(e, true);
+                }
+            }
+        }
+    }
+
+    /// Exporta automaticamente OS DOIS cálculos distintos (sem limitação e limitado à data
+    /// da falência ou recuperação judicial) em `.pjc` e/ou `.pdf` na pasta escolhida.
+    pub fn dialog_exportar_duplo_falencia(&mut self, exportar_pjc: bool, exportar_pdf: bool) {
+        let data_ev = normalizar_data_br(&self.falencia_data);
+        if data_ev.len() != 10 {
+            self.notify(
+                "Informe a data da falência ou recuperação judicial antes de exportar.",
+                true,
+            );
+            return;
+        }
+        let pjc_req = match self.build_pjc_request() {
+            Ok(r) => r,
+            Err(e) => {
+                self.notify(format!("Não foi possível preparar o cálculo: {e}"), true);
+                return;
+            }
+        };
+        let pacote = match self.ctx.pacote_tabelas() {
+            Ok(p) => p,
+            Err(e) => {
+                self.notify(e, true);
+                return;
+            }
+        };
+        let req = RequisicaoFalencia {
+            tipo: self.falencia_tipo,
+            data_evento: data_ev.clone(),
+            calculo: pjc_req,
+            recalcular_indices: true,
+            excluir_parcelas_pos_evento: self.falencia_excluir_pos,
+        };
+        let par = match falencia::gerar_par_calculos(&req, pacote) {
+            Ok(p) => p,
+            Err(e) => {
+                self.err_falencia = Some(e.clone());
+                self.notify(e, true);
+                return;
+            }
+        };
+        self.last_falencia = Some(par.resumo_json.clone());
+        self.err_falencia = None;
+
+        let Some(pasta) = rfd::FileDialog::new()
+            .set_title("Escolha a pasta para gravar os 2 cálculos (com e sem limitação)")
+            .pick_folder()
+        else {
+            return;
+        };
+
+        let base_nome = par
+            .pjc_sem_limitacao
+            .nome_sugerido
+            .trim_end_matches(".pjc")
+            .to_owned();
+        let suf = self.falencia_tipo.sufixo_arquivo();
+        let tag_ev = data_ev.replace('-', "");
+        let mut gerados = Vec::new();
+
+        if exportar_pjc {
+            match falencia::gravar_par_pjc(&par, &pasta, Some(&base_nome)) {
+                Ok((a, b)) => {
+                    gerados.push(
+                        a.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                    gerados.push(
+                        b.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+                Err(e) => {
+                    self.notify(e, true);
+                    return;
+                }
+            }
+        }
+
+        if exportar_pdf {
+            // PDF 1: Sem limitação (estado atual)
+            let mut rel_sem = self.build_relatorio_pdf();
+            rel_sem.criterios.push(
+                "Cenário Falência / RJ: Cálculo INTEGRAL (sem limitação de data de falência/recuperação)"
+                    .into(),
+            );
+            // PDF 2: Limitado à data do evento (clonando em estado temporário sem alterar a tela)
+            let ctx_tmp = match Contexto::novo(false, None, None) {
+                Ok(c) => c,
+                Err(e) => {
+                    self.notify(format!("Erro ao preparar PDF limitado: {e}"), true);
+                    return;
+                }
+            };
+            let mut st_lim = AppState::new(ctx_tmp, None, Some(View::Resumo), Some(self.theme));
+            st_lim.persistir_historico = false;
+            let mut proj_lim = self.to_projeto_importado();
+            proj_lim.contrato.data_liquidacao = data_ev.clone();
+            proj_lim.atualizacao.fim = data_ev.get(..7).unwrap_or("2026-06").to_owned();
+            proj_lim
+                .atualizacao
+                .fases_indices
+                .retain(|f| normalizar_data_br(&f.a_partir_de).as_str() <= data_ev.as_str());
+            proj_lim
+                .atualizacao
+                .fases_juros
+                .retain(|f| normalizar_data_br(&f.a_partir_de).as_str() <= data_ev.as_str());
+            if self.falencia_excluir_pos {
+                let comp_ev = data_ev.get(..7).unwrap_or("2026-06");
+                proj_lim
+                    .verbas
+                    .retain(|v| v.competencia.as_str() <= comp_ev);
+                proj_lim.fgts.retain(|f| f.competencia.as_str() <= comp_ev);
+            }
+            st_lim.apply_imported_calculation(proj_lim);
+            st_lim.run_indices(true);
+            st_lim.recalc_pipeline(true);
+            let mut rel_lim = st_lim.build_relatorio_pdf();
+            rel_lim.criterios.push(format!(
+                "Limitação — {}: Correção e juros limitados a {} ({})",
+                self.falencia_tipo.rotulo(),
+                self.falencia_data,
+                self.falencia_tipo.fundamento_legal()
+            ));
+
+            match (
+                pdf_export::gerar_pdf_documento(&rel_sem),
+                pdf_export::gerar_pdf_documento(&rel_lim),
+            ) {
+                (Ok(g1), Ok(g2)) => {
+                    let p1 = pasta.join(format!("{base_nome}_sem_limitacao.pdf"));
+                    let p2 = pasta.join(format!("{base_nome}_limitado_{suf}_{tag_ev}.pdf"));
+                    if let Err(e) =
+                        fs::write(&p1, &g1.bytes).and_then(|()| fs::write(&p2, &g2.bytes))
+                    {
+                        self.notify(format!("Erro ao gravar PDFs: {e}"), true);
+                        return;
+                    }
+                    gerados.push(
+                        p1.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                    gerados.push(
+                        p2.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+                (Err(e), _) | (_, Err(e)) => {
+                    self.notify(format!("Erro ao gerar PDF duplo: {e}"), true);
+                    return;
+                }
+            }
+        }
+
+        self.notify(
+            format!(
+                "{} arquivo(s) gravado(s) em {}: {}",
+                gerados.len(),
+                pasta.display(),
+                gerados.join(", ")
+            ),
+            false,
+        );
     }
 
     pub fn dialog_salvar_pdf(&mut self) {
