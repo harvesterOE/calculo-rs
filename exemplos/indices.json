@@ -1,0 +1,15 @@
+{
+  "indice": "ipca",
+  "inicio": "2026-01",
+  "fim": "2026-06",
+  "regra": "mes_subsequente",
+  "data_ajuizamento": "2025-11-10",
+  "data_liquidacao": "2026-06-30",
+  "fases_juros": [
+    {
+      "juros": "taxa_legal",
+      "a_partir_de": "2024-08-30",
+      "aplicar_pre_judicial": false
+    }
+  ]
+}

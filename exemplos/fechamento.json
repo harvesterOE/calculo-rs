@@ -1,0 +1,10 @@
+{
+  "competencia_liquidacao": "2026-01",
+  "principal_com_juros": "10000.00",
+  "fgts_corrigido": "800.00",
+  "aliquota_multa_fgts": "40",
+  "inss_reclamante": "600.00",
+  "inss_reclamado": "2000.00",
+  "irpf_reclamante": "250.00",
+  "honorarios_percentual": "10"
+}

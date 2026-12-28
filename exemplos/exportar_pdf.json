@@ -1,0 +1,58 @@
+{
+  "numero_cnj": "0001234-56.2026.5.04.0001",
+  "reclamante": "Parte Reclamante Exemplo",
+  "reclamado": "Empresa Reclamada Ltda.",
+  "uf": "RS",
+  "admissao": "2025-01-10",
+  "demissao": "2026-01-31",
+  "ajuizamento": "2026-02-15",
+  "data_liquidacao": "2026-12-11",
+  "regime_atualizacao": "IPCA-E + SELIC (ADC 58)",
+  "ocorrencias": [
+    {
+      "competencia": "2026-01",
+      "verba": "saldo_salario",
+      "formula": {
+        "tipo": "calculada",
+        "base": "3000.00",
+        "divisor": "30",
+        "multiplicador": "1",
+        "quantidade": "30"
+      },
+      "pago": "0",
+      "indice": "1.1092",
+      "juros_percentual": "0"
+    },
+    {
+      "competencia": "2026-01",
+      "verba": "aviso_previo",
+      "formula": {
+        "tipo": "calculada",
+        "base": "3000.00",
+        "divisor": "30",
+        "multiplicador": "1",
+        "quantidade": "33"
+      },
+      "pago": "0",
+      "indice": "1.1092",
+      "juros_percentual": "0"
+    }
+  ],
+  "fgts": [
+    {
+      "competencia": "2026-01",
+      "aliquota": "8",
+      "bases": ["saldo_salario", "aviso_previo"],
+      "indice": "1.1092"
+    }
+  ],
+  "titulos_verbas": {
+    "saldo_salario": "Saldo de salário (mês integral)",
+    "aviso_previo": "Aviso prévio indenizado (33 dias)"
+  },
+  "aliquota_multa_fgts": "40",
+  "inss_reclamante": "248.60",
+  "inss_reclamado": "765.35",
+  "honorarios_percentual": "10",
+  "calcular_custas": true
+}

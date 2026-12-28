@@ -1,0 +1,10 @@
+/target
+/.analise/
+/dist/
+/testes_reais/
+/.agents/
+*.pjc
+*.PJC
+*.old
+*.part
+!/exemplos/amostra.pjc

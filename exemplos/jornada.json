@@ -1,0 +1,11 @@
+{
+  "inicio": "2026-01-01",
+  "fim": "2026-01-31",
+  "escala": "segunda_a_sexta",
+  "batidas_padrao": ["08:00", "12:00", "12:30", "18:30"],
+  "carregar_feriados_uf": "RS",
+  "apurar_hora_noturna": true,
+  "regra_intrajornada": "automatica_reforma",
+  "apurar_interjornada": true,
+  "resumo": true
+}

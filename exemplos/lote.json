@@ -1,0 +1,63 @@
+{
+  "nome": "Liquidação completa de horas extras com ADC 58 / OJ 111 SEEx",
+  "etapas": [
+    {
+      "id": "ind",
+      "operacao": "indices",
+      "entrada": {
+        "indice": "ipcae",
+        "combinar_com": "selic_fazenda",
+        "a_partir_de": "2026-02",
+        "inicio": "2026-01",
+        "fim": "2026-06",
+        "regra": "mes_subsequente"
+      }
+    },
+    {
+      "id": "he",
+      "operacao": "horas_extras",
+      "entrada": {
+        "inicio": "2026-01-01",
+        "fim": "2026-02-28",
+        "salario": "3000.00",
+        "divisor": "220",
+        "adicional_percentual": "50",
+        "sabado_util": true,
+        "feriados": ["2026-01-01"],
+        "reflexo_repouso": true,
+        "abatimento_global": true,
+        "aliquota_fgts": "8",
+        "zerar_negativo": true,
+        "meses": [
+          {"competencia": "2026-01", "horas": "12", "indice": "$ind.fatores.2026-01"},
+          {"competencia": "2026-02", "horas": "15", "indice": "$ind.fatores.2026-02"}
+        ]
+      }
+    },
+    {
+      "id": "trib",
+      "operacao": "encargos",
+      "entrada": {
+        "competencia": "2026-06",
+        "base_inss": "$he.principal.diferenca",
+        "bruto_irpf": "$he.principal.corrigido",
+        "deduzir_inss": true,
+        "meses_rra": 2
+      }
+    },
+    {
+      "id": "fim",
+      "operacao": "fechamento",
+      "entrada": {
+        "competencia_liquidacao": "2026-06",
+        "principal_com_juros": "$he.principal.com_juros",
+        "fgts_corrigido": "$he.fgts.corrigido",
+        "aliquota_multa_fgts": "40",
+        "inss_reclamante": "$trib.inss.contribuicao",
+        "irpf_reclamante": "$trib.irpf.devido",
+        "honorarios_percentual": "10",
+        "base_honorarios": "bruto"
+      }
+    }
+  ]
+}

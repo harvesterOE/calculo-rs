@@ -1,0 +1,46 @@
+{
+  "ocorrencias": [
+    {
+      "competencia": "2026-01",
+      "verba": "he50",
+      "formula": {
+        "tipo": "calculada",
+        "base": "2200.00",
+        "divisor": "220",
+        "multiplicador": "1.5",
+        "quantidade": "10"
+      },
+      "pago": "10.00",
+      "zerar_negativo": true,
+      "indice": "1.02",
+      "juros_percentual": "3"
+    },
+    {
+      "competencia": "2026-01",
+      "verba": "repouso",
+      "formula": {
+        "tipo": "reflexo",
+        "bases": ["he50"],
+        "divisor": "26",
+        "quantidade": "5"
+      },
+      "indice": "1.02",
+      "juros_percentual": "3"
+    },
+    {
+      "competencia": "2026-01",
+      "verba": "parcela_fixa",
+      "formula": {"tipo": "informada", "devido": "70.00"}
+    }
+  ],
+  "fgts": [
+    {
+      "competencia": "2026-01",
+      "aliquota": "8",
+      "base_historico": "2200.00",
+      "bases": ["he50", "repouso"],
+      "depositado": "176.00",
+      "indice": "1.02"
+    }
+  ]
+}

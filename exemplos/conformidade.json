@@ -1,0 +1,17 @@
+{
+  "tribunal": "todos",
+  "situacao": "vigente",
+  "cenario": {
+    "data_ajuizamento": "2024-06-15",
+    "competencia_inicio": "2023-04",
+    "indice": "ipcae",
+    "combinar_com": "selic_fazenda",
+    "regra_indice": "mes_subsequente",
+    "juros_cumulados_com_selic": false,
+    "abatimento_global_he": true,
+    "repercutir_rsr_pre_2023": false,
+    "incluir_juros_no_irpf": false,
+    "base_honorarios": "bruto",
+    "aplicar_teto_custas_reforma": true
+  }
+}

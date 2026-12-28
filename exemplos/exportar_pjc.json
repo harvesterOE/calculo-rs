@@ -1,0 +1,109 @@
+{
+  "admissao": "2024-01-01",
+  "demissao": "2026-01-31",
+  "ajuizamento": "2026-02-10",
+  "uf": "RS",
+  "carga_horaria": "220.0",
+  "sabado_util": true,
+  "projetar_aviso": true,
+  "zerar_negativo": true,
+  "regra_indice": "mes_subsequente",
+  "processo": {
+    "numero_cnj": "0001234-70.2026.5.04.0001",
+    "reclamante": "RECLAMANTE EXEMPLO",
+    "reclamado": "RECLAMADO EXEMPLO LTDA"
+  },
+  "atualizacao": {
+    "indice_principal": "ipcae",
+    "combinar_com": "selic_fazenda",
+    "a_partir_de": "2026-02-10",
+    "juros": "trd_simples",
+    "sem_juros_apos_marco": true
+  },
+  "ocorrencias": [
+    {
+      "verba": "he50",
+      "competencia": "2026-01",
+      "formula": {
+        "tipo": "calculada",
+        "base": "2200.00",
+        "divisor": "220",
+        "multiplicador": "1.5",
+        "quantidade": "10"
+      },
+      "pago": "10.00",
+      "zerar_negativo": true,
+      "indice": "1.02",
+      "juros_percentual": "0"
+    },
+    {
+      "verba": "repouso",
+      "competencia": "2026-01",
+      "formula": {
+        "tipo": "reflexo",
+        "bases": ["he50"],
+        "divisor": "26",
+        "multiplicador": "1",
+        "quantidade": "5"
+      },
+      "zerar_negativo": true,
+      "indice": "1.02",
+      "juros_percentual": "0"
+    },
+    {
+      "verba": "parcela_fixa",
+      "competencia": "2026-01",
+      "formula": {
+        "tipo": "informada",
+        "devido": "70.00"
+      },
+      "zerar_negativo": true
+    }
+  ],
+  "fgts": [
+    {
+      "competencia": "2026-01",
+      "aliquota": "8",
+      "bases": ["he50", "repouso"],
+      "base_historico": "2200.00",
+      "depositado": "176.00",
+      "indice": "1.02"
+    }
+  ],
+  "metadados_verbas": {
+    "he50": {
+      "titulo": "HORAS EXTRAS 50%",
+      "incidencia_inss": true,
+      "incidencia_irpf": true,
+      "incidencia_fgts": true
+    },
+    "repouso": {
+      "titulo": "REPOUSO SEMANAL REMUNERADO",
+      "incidencia_inss": true,
+      "incidencia_irpf": true,
+      "incidencia_fgts": true
+    },
+    "parcela_fixa": {
+      "titulo": "MULTA CONVENCIONAL"
+    }
+  },
+  "fgts_parametros": {
+    "aliquota": "8",
+    "aliquota_multa": "40",
+    "compor_principal": true
+  },
+  "irpf_parametros": {
+    "apurar": true,
+    "incidir_sobre_juros_mora": false,
+    "dependentes": 1
+  },
+  "honorarios": [
+    {
+      "descricao": "Honorários Advocatícios",
+      "devedor": "reclamado",
+      "nome_credor": "ADVOGADO DO RECLAMANTE",
+      "percentual": "10",
+      "base": "bruto"
+    }
+  ]
+}

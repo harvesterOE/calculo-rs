@@ -1,0 +1,46 @@
+[package]
+name = "calculo-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Simulador trabalhista nativo em Rust compatível com PJe-Calc Cidadão 2.16.0 (App Desktop, CLI JSON e servidor MCP)"
+license = "MIT"
+repository = "https://github.com/harvesterOE/calculo-rs"
+
+[features]
+default = []
+gui = ["dep:eframe", "dep:rfd"]
+instalador-embutido = []
+
+[[bin]]
+name = "calculo-rs"
+path = "src/main.rs"
+
+[[bin]]
+name = "calculo-rs-app"
+path = "src/bin/calculo-rs-app.rs"
+required-features = ["gui"]
+
+[[bin]]
+name = "calculo-rs-instalador"
+path = "src/bin/calculo-rs-instalador.rs"
+
+[dependencies]
+chrono-tz = "0.10"
+bigdecimal = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_path_to_error = "0.1"
+schemars = "1"
+chrono = {version = "0.4", default-features = false, features=["std","serde"]}
+rust_decimal = {version = "1", default-features = false, features=["std","serde-with-str","maths"]}
+quick-xml = {version = "0.41",features=["encoding"]}
+encoding_rs = "0.8"
+zip = {version = "2",default-features = false, features = ["deflate"]}
+sha2 = "0.10"
+eframe = { version = "0.38", optional = true, default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+rfd = { version = "0.18", optional = true, default-features = false, features = ["common-controls-v6"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+

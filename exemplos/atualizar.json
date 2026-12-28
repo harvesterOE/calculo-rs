@@ -1,0 +1,28 @@
+{
+  "data_base": "2026-01-31",
+  "data_atualizacao": "2026-06-30",
+  "regime": "ipca_taxa_legal",
+  "ordem_imputacao": "proporcional",
+  "principal": "10000.00",
+  "juros": "1000.00",
+  "fgts": "1120.00",
+  "inss_reclamante": "600.00",
+  "inss_patronal": "2000.00",
+  "irpf": "250.00",
+  "honorarios": "1000.00",
+  "custas": "220.00",
+  "eventos": [
+    {
+      "data": "2026-03-31",
+      "tipo": "deposito_recursal",
+      "descricao": "Depósito recursal RO convertido em alvará",
+      "valor": "5000.00"
+    },
+    {
+      "data": "2026-05-15",
+      "tipo": "guia_custas",
+      "descricao": "Recolhimento de custas (GRU)",
+      "valor": "220.00"
+    }
+  ]
+}
