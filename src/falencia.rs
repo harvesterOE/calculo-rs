@@ -446,8 +446,8 @@ pub fn gerar_par_calculos(
     let lim_corr = dec_campo(p_lim, "corrigido");
     let sem_jur = dec_campo(p_sem, "juros");
     let lim_jur = dec_campo(p_lim, "juros");
-    let sem_tot = dec_campo(p_sem, "total_com_juros");
-    let lim_tot = dec_campo(p_lim, "total_com_juros");
+    let sem_tot = dec_campo(p_sem, "com_juros");
+    let lim_tot = dec_campo(p_lim, "com_juros");
     let sem_fgts = dec_campo(f_sem, "corrigido");
     let lim_fgts = dec_campo(f_lim, "corrigido");
     let sem_geral = &sem_tot + &sem_fgts;
@@ -563,8 +563,21 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
+        let diff_princ: D = par.resumo_json["diferenca_limitacao"]["principal_com_juros"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
 
+        assert!(
+            tot_sem > 450,
+            "total deve incluir principal + juros + FGTS: sem={tot_sem}"
+        );
         assert!(tot_sem > tot_lim, "sem={tot_sem} lim={tot_lim}");
+        assert!(
+            diff_princ > D::zero(),
+            "diferenca principal_com_juros={diff_princ}"
+        );
         assert_eq!(tot_sem - tot_lim, diff);
         assert!(par.pjc_sem_limitacao.bytes.starts_with(b"PK\x03\x04"));
         assert!(par.pjc_limitado.bytes.starts_with(b"PK\x03\x04"));

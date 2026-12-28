@@ -1,6 +1,6 @@
 [package]
 name = "calculo-rs"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 description = "Simulador trabalhista nativo em Rust compatível com PJe-Calc Cidadão 2.16.0 (App Desktop, CLI JSON e servidor MCP)"
 license = "MIT"
