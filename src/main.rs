@@ -165,13 +165,13 @@ fn executar() -> Result<(), String> {
                 let destino = pasta_update
                     .map(PathBuf::from)
                     .unwrap_or_else(autoupdate::pasta_instalacao_padrao);
-                autoupdate::iniciar_instalacao_atualizacao(
+                autoupdate::executar_instalacao_atualizacao(
                     &dl.caminho_instalador,
                     &destino,
                     flag_abrir,
                 )?;
                 json!({
-                    "status": "instalacao_iniciada",
+                    "status": "atualizado",
                     "versao_anterior": info.versao_atual,
                     "versao_nova": info.versao_remota,
                     "sha256": dl.sha256,

@@ -394,7 +394,7 @@ pub fn baixar_e_verificar_instalador_interno(
     })
 }
 
-/// Inicia o instalador verificado em modo silencioso para atualizar o aplicativo instalado.
+/// Inicia o instalador verificado em modo silencioso e desacoplado (usado pela GUI antes de encerrar).
 pub fn iniciar_instalacao_atualizacao(
     instalador: &Path,
     pasta_destino: &Path,
@@ -417,8 +417,44 @@ pub fn iniciar_instalacao_atualizacao(
     } else {
         cmd.arg("--sem-abrir");
     }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
     cmd.spawn()
         .map_err(|e| format!("Falha ao iniciar o instalador de atualização: {e}"))?;
+    Ok(())
+}
+
+/// Executa o instalador verificado de forma síncrona (usado pela CLI para aguardar a conclusão
+/// sem risco de encerramento precoce do processo filho; a troca atômica `.new`/`.old` permite
+/// substituir `calculo-rs.exe` em execução no Windows).
+pub fn executar_instalacao_atualizacao(
+    instalador: &Path,
+    pasta_destino: &Path,
+    reabrir_app: bool,
+) -> Result<(), String> {
+    if !cfg!(target_os = "windows") {
+        return Err("A instalação automática via .exe está disponível apenas no Windows.".into());
+    }
+    let mut cmd = Command::new(instalador);
+    cmd.args(["--silencioso", "--pasta", &pasta_destino.to_string_lossy()]);
+    if reabrir_app {
+        cmd.arg("--reabrir");
+    } else {
+        cmd.arg("--sem-abrir");
+    }
+    let status = cmd
+        .status()
+        .map_err(|e| format!("Falha ao executar o instalador de atualização: {e}"))?;
+    if !status.success() {
+        return Err(format!(
+            "O instalador de atualização encerrou com erro ({status})."
+        ));
+    }
     Ok(())
 }
 

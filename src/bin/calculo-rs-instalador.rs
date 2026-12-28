@@ -505,39 +505,77 @@ fn limpar_executaveis_antigos(destino: &Path) {
     if let Ok(entries) = fs::read_dir(destino) {
         for e in entries.flatten() {
             let p = e.path();
-            if p.extension().and_then(|s| s.to_str()) == Some("old") {
+            if matches!(
+                p.extension().and_then(|s| s.to_str()),
+                Some("old") | Some("new")
+            ) {
                 let _ = fs::remove_file(&p);
             }
         }
     }
 }
 
-fn criar_arquivo_com_retry(saida: &Path) -> Result<fs::File, String> {
+fn substituir_arquivo_atomico(temp: &Path, saida: &Path) -> Result<(), String> {
     let mut ultimo_erro = None;
-    for tentativa in 0..10 {
-        match fs::File::create(saida) {
-            Ok(f) => return Ok(f),
+    for tentativa in 0..15 {
+        if fs::rename(temp, saida).is_ok() {
+            return Ok(());
+        }
+        // No Windows, rename não sobrescreve destino existente nem um .exe em uso;
+        // primeiro removemos o destino ou renomeamos o executável ativo para .old.
+        if saida.is_file() {
+            if fs::remove_file(saida).is_ok() && fs::rename(temp, saida).is_ok() {
+                return Ok(());
+            }
+            let backup = PathBuf::from(format!("{}.old", saida.display()));
+            let _ = fs::remove_file(&backup);
+            if fs::rename(saida, &backup).is_ok() && fs::rename(temp, saida).is_ok() {
+                return Ok(());
+            }
+        }
+        match fs::rename(temp, saida) {
+            Ok(()) => return Ok(()),
             Err(e) => {
-                // No Windows, um .exe em uso pode ser renomeado para .old para permitir a gravação do novo.
-                if tentativa == 3 && saida.is_file() {
-                    let backup = PathBuf::from(format!("{}.old", saida.display()));
-                    let _ = fs::remove_file(&backup);
-                    if fs::rename(saida, &backup).is_ok()
-                        && let Ok(f) = fs::File::create(saida)
-                    {
-                        return Ok(f);
-                    }
-                }
                 ultimo_erro = Some(e);
-                thread::sleep(Duration::from_millis(200));
+                if tentativa < 14 {
+                    thread::sleep(Duration::from_millis(200));
+                }
             }
         }
     }
+    let _ = fs::remove_file(temp);
     Err(format!(
         "Não foi possível gravar '{}' (feche o calculo-rs e tente novamente): {}",
         saida.display(),
         ultimo_erro.map_or_else(|| "erro desconhecido".into(), |e| e.to_string())
     ))
+}
+
+fn gravar_arquivo_atomico<R: io::Read>(saida: &Path, reader: &mut R) -> Result<u64, String> {
+    let temp = PathBuf::from(format!("{}.new", saida.display()));
+    let _ = fs::remove_file(&temp);
+    let mut f = fs::File::create(&temp).map_err(|e| {
+        format!(
+            "Falha ao criar arquivo temporário '{}': {e}",
+            temp.display()
+        )
+    })?;
+    let bytes = match io::copy(reader, &mut f) {
+        Ok(n) => n,
+        Err(e) => {
+            drop(f);
+            let _ = fs::remove_file(&temp);
+            return Err(format!("Erro ao extrair '{}': {e}", saida.display()));
+        }
+    };
+    if let Err(e) = f.sync_all() {
+        drop(f);
+        let _ = fs::remove_file(&temp);
+        return Err(format!("Erro ao sincronizar '{}': {e}", temp.display()));
+    }
+    drop(f);
+    substituir_arquivo_atomico(&temp, saida)?;
+    Ok(bytes)
 }
 
 fn extrair_payload(destino: &Path) -> Result<u64, String> {
@@ -567,9 +605,7 @@ fn extrair_payload(destino: &Path) -> Result<u64, String> {
             if let Some(pai) = saida.parent() {
                 fs::create_dir_all(pai).map_err(|e| format!("Criar subpasta: {e}"))?;
             }
-            let mut f = criar_arquivo_com_retry(&saida)?;
-            total_bytes += io::copy(&mut entry, &mut f)
-                .map_err(|e| format!("Erro ao extrair '{}': {e}", saida.display()))?;
+            total_bytes += gravar_arquivo_atomico(&saida, &mut entry)?;
         }
     }
     Ok(total_bytes)
@@ -630,12 +666,13 @@ fn instalar(cfg: &Config) -> Result<(), String> {
 
     let total_bytes = extrair_payload(&cfg.pasta)?;
 
-    // Copia o próprio instalador como desinstalador na pasta instalada.
+    // Copia o próprio instalador como desinstalador na pasta instalada (substituição atômica).
     let desinst = cfg.pasta.join("desinstalar.exe");
     if let Ok(atual) = env::current_exe()
         && atual != desinst
+        && let Ok(mut origem) = fs::File::open(&atual)
     {
-        let _ = fs::copy(&atual, &desinst);
+        let _ = gravar_arquivo_atomico(&desinst, &mut origem);
     }
 
     let app_exe = cfg.pasta.join("calculo-rs-app.exe");

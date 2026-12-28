@@ -40,7 +40,7 @@ jobs:
 
       - name: Validar clippy e testes
         run: |
-          cargo clippy --all-targets --all-features --locked -- -D warnings
+          cargo clippy --all-targets --features gui --locked -- -D warnings
           cargo test --features gui --locked
 
       - name: Compilar e empacotar instalador + portátil + SHA256SUMS

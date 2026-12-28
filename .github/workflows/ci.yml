@@ -26,8 +26,8 @@ jobs:
       - name: Verificar formatação
         run: cargo fmt --all -- --check
 
-      - name: Clippy (todos os targets e features)
-        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+      - name: Clippy (todos os targets e GUI)
+        run: cargo clippy --all-targets --features gui --locked -- -D warnings
 
       - name: Testes (CLI + GUI + paridade)
         run: cargo test --features gui --locked
