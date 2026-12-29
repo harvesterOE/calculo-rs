@@ -26,8 +26,9 @@ use crate::{
     },
     indices::{FaseJuros, TipoJuros},
     jornada::{
-        EscalaJornada, MarcacaoDia, RegraIntrajornada, competencia_por_fechamento, normalizar_hhmm,
-        parse_cartao_csv, parse_duracao_minutos,
+        AnaliseLimiteSemanal, EscalaJornada, ExcecaoLimiteSemanal, LimiteSemanalOpcao, MarcacaoDia,
+        RegraIntrajornada, analisar_limite_semanal_datas, competencia_por_fechamento,
+        formatar_minutos_hhmm, normalizar_hhmm, parse_cartao_csv, parse_duracao_minutos,
     },
     motor::{calcular_devido, centavos, contexto, reais},
     pdf_export::{self, LinhaFgtsPdf, LinhaOcorrenciaPdf, LinhaVerbaResumoPdf, RelatorioPdf},
@@ -308,7 +309,15 @@ pub struct JornadaDraft {
     pub preview_dias: BTreeMap<String, DiaApuradoPreview>,
     pub csv_texto: String,
     pub limite_diario_min: String,
+    pub limite_semanal_opcao: LimiteSemanalOpcao,
     pub limite_semanal_min: String,
+    pub limite_semanal_confirmado: bool,
+    pub limite_semanal_chave_confirmada: Option<(String, String)>,
+    pub limites_semanais_por_periodo: Vec<ExcecaoLimiteSemanal>,
+    pub mostrar_limites_por_periodo: bool,
+    pub novo_lim_sem_ini: String,
+    pub novo_lim_sem_fim: String,
+    pub novo_lim_sem_horas: String,
     pub dia_fechamento_mes: u8,
     pub dia_fechamento_txt: String,
     pub tol_batida_min: String,
@@ -349,7 +358,15 @@ impl Default for JornadaDraft {
             preview_dias: BTreeMap::new(),
             csv_texto: String::new(),
             limite_diario_min: "08:00".into(),
+            limite_semanal_opcao: LimiteSemanalOpcao::Horas44Anterior,
             limite_semanal_min: "44:00".into(),
+            limite_semanal_confirmado: false,
+            limite_semanal_chave_confirmada: None,
+            limites_semanais_por_periodo: Vec::new(),
+            mostrar_limites_por_periodo: false,
+            novo_lim_sem_ini: "2026-12-16".into(),
+            novo_lim_sem_fim: "2027-12-15".into(),
+            novo_lim_sem_horas: "42:00".into(),
             dia_fechamento_mes: 31,
             dia_fechamento_txt: "31".into(),
             tol_batida_min: "5".into(),
@@ -3607,6 +3624,7 @@ Data;E1;S1;E2;S2
             "clt_44" => {
                 self.jornada.escala = EscalaJornada::SegundaASabado;
                 self.jornada.limite_diario_min = "08:00".into();
+                self.jornada.limite_semanal_opcao = LimiteSemanalOpcao::Horas44Anterior;
                 self.jornada.limite_semanal_min = "44:00".into();
                 self.jornada.divisor_verbas = "220".into();
                 self.jornada.e1 = "08:00".into();
@@ -3620,6 +3638,7 @@ Data;E1;S1;E2;S2
             "comp_seg_sex" => {
                 self.jornada.escala = EscalaJornada::SegundaASexta;
                 self.jornada.limite_diario_min = "08:48".into();
+                self.jornada.limite_semanal_opcao = LimiteSemanalOpcao::Horas44Anterior;
                 self.jornada.limite_semanal_min = "44:00".into();
                 self.jornada.divisor_verbas = "220".into();
                 self.jornada.e1 = "08:00".into();
@@ -3631,6 +3650,7 @@ Data;E1;S1;E2;S2
             "he_sentenca" => {
                 self.jornada.escala = EscalaJornada::SegundaASexta;
                 self.jornada.limite_diario_min = "08:00".into();
+                self.jornada.limite_semanal_opcao = LimiteSemanalOpcao::Horas44Anterior;
                 self.jornada.limite_semanal_min = "44:00".into();
                 self.jornada.divisor_verbas = "220".into();
                 self.jornada.e1 = "08:00".into();
@@ -3642,6 +3662,7 @@ Data;E1;S1;E2;S2
             "turnos_36" => {
                 self.jornada.escala = EscalaJornada::SegundaASabado;
                 self.jornada.limite_diario_min = "06:00".into();
+                self.jornada.limite_semanal_opcao = LimiteSemanalOpcao::Horas36;
                 self.jornada.limite_semanal_min = "36:00".into();
                 self.jornada.divisor_verbas = "180".into();
                 self.jornada.e1 = "07:00".into();
@@ -3653,6 +3674,7 @@ Data;E1;S1;E2;S2
             "comercio_720" => {
                 self.jornada.escala = EscalaJornada::SegundaASabado;
                 self.jornada.limite_diario_min = "07:20".into();
+                self.jornada.limite_semanal_opcao = LimiteSemanalOpcao::Horas44Anterior;
                 self.jornada.limite_semanal_min = "44:00".into();
                 self.jornada.divisor_verbas = "220".into();
                 self.jornada.e1 = "08:00".into();
@@ -3664,6 +3686,7 @@ Data;E1;S1;E2;S2
             "escala_12x36" => {
                 self.jornada.escala = EscalaJornada::Escala12x36;
                 self.jornada.limite_diario_min = "12:00".into();
+                self.jornada.limite_semanal_opcao = LimiteSemanalOpcao::SemLimiteSemanal;
                 self.jornada.limite_semanal_min = "00:00".into();
                 self.jornada.divisor_verbas = "220".into();
                 self.jornada.e1 = "07:00".into();
@@ -3674,11 +3697,215 @@ Data;E1;S1;E2;S2
             }
             _ => {}
         }
+        self.confirmar_manter_limite_semanal(false);
         if self.jornada.modo == JornadaModo::PlanilhaManual {
             self.gerar_grade_jornada(true, false);
         } else {
             self.run_jornada(false);
         }
+    }
+
+    /// Retorna o par `(inicio, fim)` em `AAAA-MM-DD` usado para analisar o limite semanal de jornada.
+    pub fn periodo_referencia_limite_semanal(
+        &self,
+        usar_datas_contrato: bool,
+    ) -> Option<(String, String)> {
+        let par_contrato = || {
+            let adm = normalizar_data_br(&self.admissao);
+            let dem_raw = normalizar_data_br(&self.demissao);
+            let fim = if dem_raw.len() == 10 {
+                dem_raw
+            } else {
+                normalizar_data_br(&self.data_liquidacao)
+            };
+            if adm.len() == 10 && fim.len() == 10 {
+                Some((adm, fim))
+            } else {
+                None
+            }
+        };
+        if usar_datas_contrato {
+            par_contrato()
+        } else {
+            let ji = normalizar_data_br(&self.jornada.inicio);
+            let jf = normalizar_data_br(&self.jornada.fim);
+            if ji.len() == 10 && jf.len() == 10 {
+                Some((ji, jf))
+            } else {
+                par_contrato()
+            }
+        }
+    }
+
+    /// Analisa as datas do contrato (ou do cartão de ponto) para sugerir o limite semanal vigente
+    /// e detectar se o período atravessa uma mudança legislativa (16/12/2026 ou 16/12/2027).
+    pub fn analisar_limite_semanal(
+        &self,
+        usar_datas_contrato: bool,
+    ) -> Option<AnaliseLimiteSemanal> {
+        let (ini, fim) = self.periodo_referencia_limite_semanal(usar_datas_contrato)?;
+        analisar_limite_semanal_datas(&ini, &fim)
+    }
+
+    /// Indica se o usuário já confirmou explicitamente o limite semanal para as datas atuais.
+    /// Quando o contrato ou o período apurado muda para outro regime ou atravessa marco legislativo
+    /// fora do intervalo já confirmado, a confirmação volta a ser exigida sem sobrescrever
+    /// automaticamente a escolha anterior, o limite diário ou o divisor salarial.
+    pub fn limite_semanal_confirmado_para(&self, usar_datas_contrato: bool) -> bool {
+        if !self.jornada.limite_semanal_confirmado {
+            return false;
+        }
+        match (
+            &self.jornada.limite_semanal_chave_confirmada,
+            self.periodo_referencia_limite_semanal(usar_datas_contrato),
+        ) {
+            (Some(confirmada), Some(atual)) => {
+                if *confirmada == atual {
+                    return true;
+                }
+                // Subperíodo contido dentro do intervalo já confirmado mantém a confirmação
+                // (ex.: usuário confirmou o contrato inteiro e abriu 1 mês no cartão de ponto),
+                // desde que não cruze mudança legislativa sem faixas definidas.
+                if atual.0 >= confirmada.0 && atual.1 <= confirmada.1 {
+                    let cruza_sem_faixas = analisar_limite_semanal_datas(&atual.0, &atual.1)
+                        .is_some_and(|a| {
+                            a.atravessa_mudanca
+                                && self.jornada.limites_semanais_por_periodo.is_empty()
+                        });
+                    return !cruza_sem_faixas;
+                }
+                false
+            }
+            (Some(_), None) => true,
+            _ => false,
+        }
+    }
+
+    /// Resolve o limite semanal efetivo em minutos (`0` = sem limite semanal).
+    pub fn limite_semanal_minutos_efetivo(&self) -> u32 {
+        match self.jornada.limite_semanal_opcao.minutos_fixos() {
+            Some(m) => m,
+            None => parse_duracao_minutos(&self.jornada.limite_semanal_min).unwrap_or(2640),
+        }
+    }
+
+    /// Aplica uma opção escolhida no menu "Limite semanal de jornada" e confirma para as datas atuais.
+    /// Mantém `limite_diario_min`, `carga_horaria` e `divisor_verbas` estritamente independentes.
+    pub fn selecionar_limite_semanal_opcao(
+        &mut self,
+        opt: LimiteSemanalOpcao,
+        usar_datas_contrato: bool,
+    ) {
+        self.jornada.limite_semanal_opcao = opt;
+        if let Some(hhmm) = opt.hhmm_padrao() {
+            self.jornada.limite_semanal_min = hhmm.to_owned();
+        }
+        self.jornada.limite_semanal_confirmado = true;
+        self.jornada.limite_semanal_chave_confirmada =
+            self.periodo_referencia_limite_semanal(usar_datas_contrato);
+        self.err_jornada = None;
+    }
+
+    /// Confirma a opção sugerida pelas datas do contrato/período (sem alterar limite diário nem divisor).
+    pub fn confirmar_sugestao_limite_semanal(&mut self, usar_datas_contrato: bool) {
+        if let Some(an) = self.analisar_limite_semanal(usar_datas_contrato) {
+            self.selecionar_limite_semanal_opcao(an.opcao_sugerida, usar_datas_contrato);
+            self.notify(
+                format!(
+                    "Limite semanal confirmado: {} (limite diário e divisor mantidos independentes).",
+                    an.opcao_sugerida.rotulo_curto()
+                ),
+                false,
+            );
+        } else {
+            self.confirmar_manter_limite_semanal(usar_datas_contrato);
+        }
+    }
+
+    /// Preenche automaticamente os limites semanais por período conforme as datas de transição legislativa
+    /// (16/12/2026 e 16/12/2027), mantendo limite diário e divisor salarial independentes.
+    pub fn aplicar_limites_semanais_por_periodo_sugeridos(&mut self, usar_datas_contrato: bool) {
+        let Some(an) = self.analisar_limite_semanal(usar_datas_contrato) else {
+            self.notify(
+                "Informe datas válidas antes de gerar limites por período.",
+                true,
+            );
+            return;
+        };
+        self.jornada.limites_semanais_por_periodo = an.faixas_sugeridas;
+        self.jornada.mostrar_limites_por_periodo = true;
+        self.jornada.limite_semanal_confirmado = true;
+        self.jornada.limite_semanal_chave_confirmada =
+            self.periodo_referencia_limite_semanal(usar_datas_contrato);
+        self.err_jornada = None;
+        self.notify(
+            format!(
+                "Aplicadas {} faixas de limite semanal por período (limite diário e divisor inalterados).",
+                self.jornada.limites_semanais_por_periodo.len()
+            ),
+            false,
+        );
+    }
+
+    /// Confirma a manutenção do limite semanal atualmente selecionado para as datas vigentes.
+    pub fn confirmar_manter_limite_semanal(&mut self, usar_datas_contrato: bool) {
+        self.jornada.limite_semanal_confirmado = true;
+        self.jornada.limite_semanal_chave_confirmada =
+            self.periodo_referencia_limite_semanal(usar_datas_contrato);
+        self.err_jornada = None;
+    }
+
+    /// Adiciona manualmente uma faixa de limite semanal por período (ex.: sentença ou regime especial).
+    pub fn adicionar_limite_semanal_periodo(&mut self, usar_datas_contrato: bool) {
+        let ini = normalizar_data_br(&self.jornada.novo_lim_sem_ini);
+        let fim = normalizar_data_br(&self.jornada.novo_lim_sem_fim);
+        let (Ok(d1), Ok(d2)) = (
+            NaiveDate::parse_from_str(&ini, "%Y-%m-%d"),
+            NaiveDate::parse_from_str(&fim, "%Y-%m-%d"),
+        ) else {
+            self.notify(
+                "Informe início e fim válidos (DD/MM/AAAA ou AAAA-MM-DD).",
+                true,
+            );
+            return;
+        };
+        if d2 < d1 {
+            self.notify(
+                "A data final do período deve ser igual ou posterior à inicial.",
+                true,
+            );
+            return;
+        }
+        let Some(mins) = parse_duracao_minutos(&self.jornada.novo_lim_sem_horas) else {
+            self.notify(
+                "Informe o limite semanal em HH:MM ou horas (ex.: 42:00, 40h ou 00:00).",
+                true,
+            );
+            return;
+        };
+        self.jornada
+            .limites_semanais_por_periodo
+            .push(ExcecaoLimiteSemanal {
+                inicio: ini,
+                fim,
+                limite_semanal_minutos: mins,
+            });
+        self.jornada
+            .limites_semanais_por_periodo
+            .sort_by(|a, b| a.inicio.cmp(&b.inicio));
+        self.jornada.mostrar_limites_por_periodo = true;
+        self.confirmar_manter_limite_semanal(usar_datas_contrato);
+        self.notify(
+            format!(
+                "Faixa semanal adicionada ({}).",
+                if mins == 0 {
+                    "Sem limite semanal".to_owned()
+                } else {
+                    formatar_minutos_hhmm(mins)
+                }
+            ),
+            false,
+        );
     }
 
     fn dia_trabalhado_padrao(&self, d: NaiveDate, ini: NaiveDate) -> bool {
@@ -4196,8 +4423,17 @@ Data;E1;S1;E2;S2
         let fim = normalizar_data_br(&self.jornada.fim);
         self.jornada.inicio = ini.clone();
         self.jornada.fim = fim.clone();
+        if !silent
+            && self.analisar_limite_semanal(false).is_some()
+            && !self.limite_semanal_confirmado_para(false)
+        {
+            let msg = "Confirme o limite semanal de jornada (ou revise os limites por período) antes de apurar.".to_owned();
+            self.err_jornada = Some(msg.clone());
+            self.notify(msg, true);
+            return;
+        }
         let lim_d = parse_duracao_minutos(&self.jornada.limite_diario_min).unwrap_or(480);
-        let lim_s = parse_duracao_minutos(&self.jornada.limite_semanal_min).unwrap_or(2640);
+        let lim_s = self.limite_semanal_minutos_efetivo();
         let tol_b = self
             .jornada
             .tol_batida_min
@@ -4238,6 +4474,7 @@ Data;E1;S1;E2;S2
             "dia_fechamento_mes": self.jornada.dia_fechamento_mes,
             "limite_diario_minutos": lim_d,
             "limite_semanal_minutos": lim_s,
+            "limites_semanais_por_periodo": self.jornada.limites_semanais_por_periodo,
             "tolerancia_batida_min": tol_b,
             "tolerancia_diaria_min": tol_d,
             "aplicar_sumula_85": self.jornada.aplicar_sumula_85,
@@ -6566,6 +6803,11 @@ Data;E1;S1;E2;S2
                 feriados_csv: self.feriados_csv.clone(),
                 faltas_csv: self.faltas_csv.clone(),
                 dia_fechamento_mes: self.jornada.dia_fechamento_mes,
+                limite_semanal_opcao: self.jornada.limite_semanal_opcao,
+                limite_semanal_personalizado: self.jornada.limite_semanal_min.clone(),
+                limite_semanal_confirmado: self.jornada.limite_semanal_confirmado,
+                limite_diario: self.jornada.limite_diario_min.clone(),
+                limites_semanais_por_periodo: self.jornada.limites_semanais_por_periodo.clone(),
                 excecoes_carga_horaria: self.excecoes_carga_horaria.clone(),
                 excecoes_sabado: self.excecoes_sabado.clone(),
                 ferias_periodos: self.ferias_periodos_pjc.clone(),
@@ -6681,6 +6923,25 @@ Data;E1;S1;E2;S2
         let df = imp.contrato.dia_fechamento_mes.clamp(1, 31);
         self.jornada.dia_fechamento_mes = df;
         self.jornada.dia_fechamento_txt = df.to_string();
+        self.jornada.limite_semanal_opcao = imp.contrato.limite_semanal_opcao;
+        self.jornada.limite_semanal_min =
+            if let Some(hhmm) = imp.contrato.limite_semanal_opcao.hhmm_padrao() {
+                hhmm.to_owned()
+            } else {
+                imp.contrato.limite_semanal_personalizado
+            };
+        if !imp.contrato.limite_diario.trim().is_empty() {
+            self.jornada.limite_diario_min = imp.contrato.limite_diario;
+        }
+        self.jornada.limites_semanais_por_periodo = imp.contrato.limites_semanais_por_periodo;
+        self.jornada.mostrar_limites_por_periodo =
+            !self.jornada.limites_semanais_por_periodo.is_empty();
+        self.jornada.limite_semanal_confirmado = imp.contrato.limite_semanal_confirmado;
+        self.jornada.limite_semanal_chave_confirmada = if imp.contrato.limite_semanal_confirmado {
+            self.periodo_referencia_limite_semanal(true)
+        } else {
+            None
+        };
 
         let eh_pjc = imp.formato_origem == "pjc";
         self.idx_indice = imp.atualizacao.indice_principal;
@@ -8706,5 +8967,66 @@ mod tests {
                 .unwrap()
                 .contains("Cálculo Reclamada")
         );
+    }
+
+    #[test]
+    fn limite_semanal_sugestao_confirmacao_transicao_e_campos_independentes() {
+        let ctx = Contexto::novo(false, None, None).unwrap();
+        let mut st = AppState::new(ctx, None, None, None);
+
+        // 1. Contrato no período de transição (16/12/2026..15/12/2027) -> sugere 42h, exige confirmação
+        st.admissao = "2027-01-10".into();
+        st.demissao = "2027-06-30".into();
+        st.jornada.inicio = "2027-01-10".into();
+        st.jornada.fim = "2027-06-30".into();
+        st.jornada.limite_diario_min = "06:00".into();
+        st.carga_horaria = "180.0".into();
+        st.jornada.divisor_verbas = "180".into();
+
+        let an = st.analisar_limite_semanal(true).unwrap();
+        assert_eq!(an.opcao_sugerida, LimiteSemanalOpcao::Horas42Transicao2026);
+        assert!(!an.atravessa_mudanca);
+        assert!(!st.limite_semanal_confirmado_para(true));
+
+        // Tentar apurar manualmente sem confirmar deve bloquear com alerta claro
+        st.last_jornada = None;
+        st.run_jornada(false);
+        assert!(st.last_jornada.is_none());
+        assert!(
+            st.err_jornada
+                .as_deref()
+                .unwrap_or("")
+                .contains("Confirme o limite semanal")
+        );
+
+        // Confirmar sugestão aplica 42h e preserva limite diário e divisor independentes!
+        st.confirmar_sugestao_limite_semanal(false);
+        assert!(st.limite_semanal_confirmado_para(false));
+        assert_eq!(st.limite_semanal_minutos_efetivo(), 2520);
+        assert_eq!(st.jornada.limite_diario_min, "06:00");
+        assert_eq!(st.carga_horaria, "180.0");
+        assert_eq!(st.jornada.divisor_verbas, "180");
+
+        // 2. Selecionar outra opção (ex.: Sem limite semanal ou 40h) mantém limite diário e divisor intactos
+        st.selecionar_limite_semanal_opcao(LimiteSemanalOpcao::SemLimiteSemanal, false);
+        assert_eq!(st.limite_semanal_minutos_efetivo(), 0);
+        assert_eq!(st.jornada.limite_diario_min, "06:00");
+        assert_eq!(st.carga_horaria, "180.0");
+        assert_eq!(st.jornada.divisor_verbas, "180");
+
+        // 3. Alterar datas para atravessar as duas mudanças legislativas invalida confirmação e gera 3 faixas
+        st.jornada.inicio = "2026-06-01".into();
+        st.jornada.fim = "2028-02-28".into();
+        assert!(!st.limite_semanal_confirmado_para(false));
+        let an_cross = st.analisar_limite_semanal(false).unwrap();
+        assert!(an_cross.atravessa_mudanca);
+        assert_eq!(an_cross.marcos_atravessados.len(), 2);
+
+        st.aplicar_limites_semanais_por_periodo_sugeridos(false);
+        assert!(st.limite_semanal_confirmado_para(false));
+        assert_eq!(st.jornada.limites_semanais_por_periodo.len(), 3);
+        assert_eq!(st.jornada.limite_diario_min, "06:00");
+        assert_eq!(st.carga_horaria, "180.0");
+        assert_eq!(st.jornada.divisor_verbas, "180");
     }
 }

@@ -8,7 +8,7 @@ Reimplementação independente em **Rust** dos motores de cálculo, apuração d
 
 | Dimensão | PJe-Calc Cidadão 2.16.0 (Java) | `calculo-rs` (Rust) |
 |---|---|---|
-| **Distribuição e arranque** | Instalador x64 de ~282 MB com JDK, servidor web e banco H2 embutido | **Instalador nativo Windows (`calculo-rs-Instalador-0.2.2-x64.exe`)** sem UAC/admin + **App Desktop (`calculo-rs-app.exe`)** + pacote portátil `.zip`, sem JVM, sem banco externo e arranque imediato |
+| **Distribuição e arranque** | Instalador x64 de ~282 MB com JDK, servidor web e banco H2 embutido | **Instalador nativo Windows (`calculo-rs-Instalador-0.2.3-x64.exe`)** sem UAC/admin + **App Desktop (`calculo-rs-app.exe`)** + pacote portátil `.zip`, sem JVM, sem banco externo e arranque imediato |
 | **Interface de usuário** | Telas legadas JSF/RichFaces com preenchimento lento campo a campo e sem colagem em lote | **App Desktop 100% nativo em Rust (`calculo-rs-app.exe` via `eframe`/`egui` GPU)** — **zero Edge/Chrome/WebView2**, layout de 2 painéis focado no **Resumo do Cálculo em tabelas no padrão PJe-Calc com hierarquia contábil em 3 níveis**, memórias expansíveis inline, tema Claro (padrão) e Escuro, fontes Windows nativas (`Segoe UI` + `Cascadia Mono`), **Paleta de Comandos (`Ctrl+K`)**, entrada flexível em formato brasileiro (`dd/mm/aaaa` e `3.000,00`), **importação unificada** (`.pjc`, `.json`, `.csv`/`.tsv`, `Ctrl+I` ou drag-and-drop), 170 modelos TRT8, colagem Excel/CSV e exportação nativa **PDF A4 (`Ctrl+P`) / `.pjc` / JSON v2 / CSV / HTML** ([docs/design-ui.md](docs/design-ui.md)) |
 | **Desempenho das tabelas** | Consultas via ORM/H2 | Pacote oficial `.idc` embutido (34 tabelas, 70.796 registros) com **cache indexado por seção em memória** (`OnceLock`) |
 | **Aritmética exata** | `BigDecimal` com 38 dígitos (`HALF_UP` / `HALF_EVEN`), porém com resquícios de `double` em constantes como `new BigDecimal(0.02d)` em custas | 100% decimal exato (`BigDecimal` 38 dígitos + `HALF_EVEN` nos centavos), **zero `f64`** na entrada ou no cálculo; rejeita perda de precisão JSON |
@@ -54,7 +54,7 @@ python scripts/empacotar_windows.py
 ```
 
 São produzidos em `dist/`:
-- `calculo-rs-Instalador-0.2.2-x64.exe` — instalador Windows por usuário (`%LOCALAPPDATA%\calculo-rs`, **sem exigir administrador/UAC**) com:
+- `calculo-rs-Instalador-0.2.3-x64.exe` — instalador Windows por usuário (`%LOCALAPPDATA%\calculo-rs`, **sem exigir administrador/UAC**) com:
   - aplicativo desktop **100% nativo em Rust** (`calculo-rs-app.exe`, sem janela de console, **sem Microsoft Edge, Chrome ou WebView2**) com ícone próprio e associação de arquivos `.pjc`;
   - **atualização automática via GitHub Releases** com verificação obrigatória de integridade **SHA-256** (`SHA256SUMS.txt`), substituição segura e reabertura automática;
   - CLI e servidor MCP (`calculo-rs.exe`) adicionados automaticamente ao `PATH` do usuário;
@@ -62,7 +62,7 @@ São produzidos em `dist/`:
   - integração de arquivos `.pjc` no Windows Explorer (**"Abrir e Auditar no calculo-rs"** e "Abrir com...");
   - desinstalador limpo em **Configurações > Aplicativos Instalados** (`desinstalar.exe --desinstalar`);
   - suporte a instalação/atualização/remoção silenciosa (`--silencioso`, `--pasta <dir>`, `--aguardar-pid <pid>`, `--reabrir`, `--desinstalar`).
-- `calculo-rs-0.2.2-windows-x64-portatil.zip` — versão portátil pronta para descompactar e executar.
+- `calculo-rs-0.2.3-windows-x64-portatil.zip` — versão portátil pronta para descompactar e executar.
 - `SHA256SUMS.txt` — checksums SHA-256 dos artefatos.
 
 ### Atualização automática (GUI e CLI)
@@ -78,7 +78,7 @@ calculo-rs atualizar_versao --verificar
 calculo-rs atualizar_versao --instalar
 ```
 
-Para publicar novas versões automaticamente no GitHub Releases, atualize `version` em `Cargo.toml`, faça commit e envie a tag correspondente (`git tag v0.2.2 && git push origin main --tags`); o workflow `.github/workflows/release.yml` compila, testa e publica o novo instalador, o pacote portátil e o `SHA256SUMS.txt`.
+Para publicar novas versões automaticamente no GitHub Releases, atualize `version` em `Cargo.toml`, faça commit e envie a tag correspondente (`git tag v0.2.3 && git push origin main --tags`); o workflow `.github/workflows/release.yml` compila, testa e publica o novo instalador, o pacote portátil e o `SHA256SUMS.txt`.
 
 ## Aplicativo Desktop Nativo (`calculo-rs-app.exe`)
 

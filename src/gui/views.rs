@@ -19,7 +19,10 @@ use crate::{
     },
     importar::{normalizar_data_br, normalizar_decimal_br},
     indices::TipoJuros,
-    jornada::{EscalaJornada, RegraIntrajornada, normalizar_hhmm},
+    jornada::{
+        EscalaJornada, LimiteSemanalOpcao, RegraIntrajornada, formatar_minutos_hhmm,
+        normalizar_hhmm,
+    },
     pjc_export::CAPITAIS_PJECALC,
 };
 use bigdecimal::{BigDecimal as D, Zero};
@@ -1737,7 +1740,7 @@ fn view_contrato(ui: &mut Ui, st: &mut AppState, p: Palette) {
             );
         });
         ui.add_space(8.0);
-        ui.columns(4, |c| {
+        ui.columns(3, |c| {
             c[0].vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 field_label(ui, p, "Estado / Comarca");
@@ -1758,21 +1761,13 @@ fn view_contrato(ui: &mut Ui, st: &mut AppState, p: Palette) {
             input_field(
                 &mut c[1],
                 p,
-                "Carga horária mensal",
-                &mut st.carga_horaria,
-                "220.0",
-                true,
-            );
-            input_field(
-                &mut c[2],
-                p,
                 "Data da liquidação",
                 &mut st.data_liquidacao,
                 "2026-12-11",
                 true,
             );
             input_field(
-                &mut c[3],
+                &mut c[2],
                 p,
                 "Aviso informado (dias, opcional)",
                 &mut st.aviso_informado,
@@ -1780,6 +1775,10 @@ fn view_contrato(ui: &mut Ui, st: &mut AppState, p: Palette) {
                 true,
             );
         });
+        ui.add_space(10.0);
+        hairline(ui, p);
+        ui.add_space(8.0);
+        render_jornada_limites_bloco(ui, st, p, "contrato", true);
         ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut st.sabado_util, "Sábado é dia útil");
@@ -3457,6 +3456,416 @@ fn format_hora_celula(s: &str) -> String {
     }
 }
 
+/// Bloco unificado de **Limite semanal de jornada**, **Limite diário** e **Divisor salarial**
+/// (sempre independentes entre si), com sugestão pelas datas do contrato mediante confirmação
+/// obrigatória e alerta automático quando o período atravessa mudança legislativa (16/12/2026 ou 16/12/2027).
+fn render_jornada_limites_bloco(
+    ui: &mut Ui,
+    st: &mut AppState,
+    p: Palette,
+    id_prefix: &str,
+    usar_datas_contrato: bool,
+) {
+    let analise = st.analisar_limite_semanal(usar_datas_contrato);
+    let confirmado = st.limite_semanal_confirmado_para(usar_datas_contrato);
+    let avail = ui.available_width().max(320.0);
+    let gap = 12.0;
+    let w_sem = ((avail - gap * 2.0) * 0.50).max(220.0);
+    let w_side = ((avail - gap * 2.0 - w_sem) * 0.5).max(110.0);
+
+    ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+
+        // 1. Limite semanal de jornada (dropdown com as 7 opções exatas + campo personalizado)
+        ui.allocate_ui_with_layout(Vec2::new(w_sem, 0.0), Layout::top_down(Align::LEFT), |ui| {
+            ui.set_min_width(w_sem);
+            ui.set_max_width(w_sem);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.horizontal(|ui| {
+                ui.set_min_height(20.0);
+                field_label(ui, p, "Limite semanal de jornada");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !st.jornada.limites_semanais_por_periodo.is_empty() {
+                        badge(
+                            ui,
+                            p,
+                            &format!("{} períodos", st.jornada.limites_semanais_por_periodo.len()),
+                            BadgeTone::Info,
+                        );
+                    } else if confirmado {
+                        badge(ui, p, "Confirmado", BadgeTone::Ok);
+                    } else if analise.is_some() {
+                        badge(ui, p, "Confirmar", BadgeTone::Warn);
+                    }
+                });
+            });
+
+            let mut nova_opcao = None;
+            let atual_opt = st.jornada.limite_semanal_opcao;
+            egui::ComboBox::from_id_salt((id_prefix, "limite_semanal_cb"))
+                .width(w_sem)
+                .selected_text(atual_opt.rotulo())
+                .show_ui(ui, |ui| {
+                    for opt in LimiteSemanalOpcao::TODAS {
+                        let selecionado = atual_opt == opt;
+                        if ui.selectable_label(selecionado, opt.rotulo()).clicked() {
+                            nova_opcao = Some(opt);
+                        }
+                    }
+                });
+            if let Some(opt) = nova_opcao {
+                st.selecionar_limite_semanal_opcao(opt, usar_datas_contrato);
+            }
+
+            if st.jornada.limite_semanal_opcao == LimiteSemanalOpcao::Personalizado {
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Personalizado (HH:MM):")
+                            .size(11.5)
+                            .color(p.fg_muted),
+                    );
+                    let resp = ui.add(
+                        TextEdit::singleline(&mut st.jornada.limite_semanal_min)
+                            .font(egui::TextStyle::Monospace)
+                            .margin(egui::Margin::symmetric(6, 4))
+                            .desired_width(90.0)
+                            .hint_text("38:00"),
+                    );
+                    if resp.changed() || resp.lost_focus() {
+                        st.confirmar_manter_limite_semanal(usar_datas_contrato);
+                    }
+                });
+            }
+        });
+
+        // 2. Limite diário (campo independente)
+        ui.allocate_ui_with_layout(
+            Vec2::new(w_side, 0.0),
+            Layout::top_down(Align::LEFT),
+            |ui| {
+                ui.set_min_width(w_side);
+                ui.set_max_width(w_side);
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.horizontal(|ui| {
+                    ui.set_min_height(20.0);
+                    field_label(ui, p, "Limite diário (HH:MM)");
+                });
+                ui.add(
+                    TextEdit::singleline(&mut st.jornada.limite_diario_min)
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text("08:00")
+                        .desired_width(f32::INFINITY),
+                );
+            },
+        );
+
+        // 3. Divisor salarial (campo independente)
+        ui.allocate_ui_with_layout(
+            Vec2::new(w_side, 0.0),
+            Layout::top_down(Align::LEFT),
+            |ui| {
+                ui.set_min_width(w_side);
+                ui.set_max_width(w_side);
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let (lbl, buf, hint) = if usar_datas_contrato {
+                    (
+                        "Divisor salarial (carga horária)",
+                        &mut st.carga_horaria,
+                        "220.0",
+                    )
+                } else {
+                    ("Divisor salarial", &mut st.jornada.divisor_verbas, "220")
+                };
+                ui.horizontal(|ui| {
+                    ui.set_min_height(20.0);
+                    field_label(ui, p, lbl);
+                });
+                ui.add(
+                    TextEdit::singleline(buf)
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text(hint)
+                        .desired_width(f32::INFINITY),
+                );
+            },
+        );
+    });
+
+    // Sugestão conforme datas do contrato (exigindo confirmação) ou alerta de transição legislativa
+    if let Some(an) = &analise {
+        let ini_br = an.inicio.format("%d/%m/%Y").to_string();
+        let fim_br = an.fim.format("%d/%m/%Y").to_string();
+        let tem_faixas = !st.jornada.limites_semanais_por_periodo.is_empty();
+
+        if an.atravessa_mudanca && (!confirmado || !tem_faixas) {
+            let marcos_txt: Vec<String> = an
+                .marcos_atravessados
+                .iter()
+                .map(|d| d.format("%d/%m/%Y").to_string())
+                .collect();
+            let resumo_faixas: Vec<String> = an
+                .faixas_sugeridas
+                .iter()
+                .map(|f| {
+                    format!(
+                        "{} a {}: {}",
+                        format_date_br(&f.inicio),
+                        format_date_br(&f.fim),
+                        formatar_minutos_hhmm(f.limite_semanal_minutos)
+                    )
+                })
+                .collect();
+
+            ui.add_space(6.0);
+            egui::Frame::new()
+                .fill(p.warn_soft)
+                .stroke(Stroke::new(1.0, p.warn.gamma_multiply(0.45)))
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(12, 9))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Mudança legislativa no período ({}):",
+                                marcos_txt.join(" e ")
+                            ))
+                            .color(p.warn)
+                            .strong()
+                            .size(12.2),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "de {ini_br} a {fim_br}, revise os limites semanais por período ({}). Limite diário e divisor seguem independentes.",
+                                resumo_faixas.join(" · ")
+                            ))
+                            .color(p.fg_primary)
+                            .size(12.0),
+                        );
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if primary_button(ui, p, "Aplicar limites por período").clicked() {
+                            st.aplicar_limites_semanais_por_periodo_sugeridos(usar_datas_contrato);
+                        }
+                        if !confirmado
+                            && secondary_button(
+                                ui,
+                                p,
+                                &format!(
+                                    "Confirmar limite único ({})",
+                                    st.jornada.limite_semanal_opcao.rotulo_curto()
+                                ),
+                            )
+                            .clicked()
+                        {
+                            st.confirmar_manter_limite_semanal(usar_datas_contrato);
+                        }
+                        if subtle_button(
+                            ui,
+                            p,
+                            if st.jornada.mostrar_limites_por_periodo {
+                                "Ocultar faixas por período"
+                            } else {
+                                "Revisar limites por período"
+                            },
+                        )
+                        .clicked()
+                        {
+                            st.jornada.mostrar_limites_por_periodo =
+                                !st.jornada.mostrar_limites_por_periodo;
+                        }
+                    });
+                });
+        } else if !confirmado {
+            let difere = st.jornada.limite_semanal_opcao != an.opcao_sugerida;
+            let (bg, fg) = if difere {
+                (p.warn_soft, p.warn)
+            } else {
+                (p.info_soft, p.info)
+            };
+            ui.add_space(6.0);
+            egui::Frame::new()
+                .fill(bg)
+                .stroke(Stroke::new(1.0, fg.gamma_multiply(0.45)))
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(12, 9))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Sugestão para {ini_br} a {fim_br}:"
+                            ))
+                            .color(fg)
+                            .strong()
+                            .size(12.2),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{}. Confirme para liberar a apuração (limite diário e divisor permanecem independentes).",
+                                an.opcao_sugerida.rotulo()
+                            ))
+                            .color(p.fg_primary)
+                            .size(12.0),
+                        );
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if primary_button(
+                            ui,
+                            p,
+                            &format!("Confirmar {}", an.opcao_sugerida.rotulo_curto()),
+                        )
+                        .clicked()
+                        {
+                            st.confirmar_sugestao_limite_semanal(usar_datas_contrato);
+                        }
+                        if difere
+                            && secondary_button(
+                                ui,
+                                p,
+                                &format!(
+                                    "Manter atual ({})",
+                                    st.jornada.limite_semanal_opcao.rotulo_curto()
+                                ),
+                            )
+                            .clicked()
+                        {
+                            st.confirmar_manter_limite_semanal(usar_datas_contrato);
+                        }
+                        if subtle_button(ui, p, "Limites por período").clicked() {
+                            st.jornada.mostrar_limites_por_periodo =
+                                !st.jornada.mostrar_limites_por_periodo;
+                        }
+                    });
+                });
+        } else {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(
+                        "Limite diário e divisor salarial são independentes para respeitar o título executivo e regimes especiais.",
+                    )
+                    .size(11.3)
+                    .color(p.fg_muted),
+                );
+                if subtle_button(
+                    ui,
+                    p,
+                    if st.jornada.mostrar_limites_por_periodo {
+                        "Ocultar limites por período"
+                    } else if tem_faixas {
+                        "Editar limites por período"
+                    } else {
+                        "Definir limites por período"
+                    },
+                )
+                .clicked()
+                {
+                    st.jornada.mostrar_limites_por_periodo =
+                        !st.jornada.mostrar_limites_por_periodo;
+                }
+            });
+        }
+    }
+
+    // Editor de limites semanais por período (opcional ou preenchido pela transição legislativa)
+    if st.jornada.mostrar_limites_por_periodo {
+        ui.add_space(6.0);
+        inline_panel(p).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("Limites semanais por período")
+                        .size(12.2)
+                        .strong()
+                        .color(p.fg_primary),
+                );
+                if analise.is_some()
+                    && subtle_button(ui, p, "Preencher faixas legais (44h / 42h / 40h)").clicked()
+                {
+                    st.aplicar_limites_semanais_por_periodo_sugeridos(usar_datas_contrato);
+                }
+                if !st.jornada.limites_semanais_por_periodo.is_empty()
+                    && subtle_button(ui, p, "Limpar faixas").clicked()
+                {
+                    st.jornada.limites_semanais_por_periodo.clear();
+                }
+            });
+
+            if !st.jornada.limites_semanais_por_periodo.is_empty() {
+                ui.add_space(5.0);
+                let mut remover = None;
+                for (idx, fx) in st.jornada.limites_semanais_por_periodo.iter().enumerate() {
+                    let lim_txt = if fx.limite_semanal_minutos == 0 {
+                        "Sem limite semanal".to_owned()
+                    } else {
+                        format!(
+                            "{} semanais",
+                            formatar_minutos_hhmm(fx.limite_semanal_minutos)
+                        )
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} a {}  →  {}",
+                                format_date_br(&fx.inicio),
+                                format_date_br(&fx.fim),
+                                lim_txt
+                            ))
+                            .monospace()
+                            .size(12.0)
+                            .color(p.fg_primary),
+                        );
+                        if subtle_button(ui, p, "Remover").clicked() {
+                            remover = Some(idx);
+                        }
+                    });
+                }
+                if let Some(i) = remover {
+                    st.jornada.limites_semanais_por_periodo.remove(i);
+                }
+            }
+
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Início:").size(11.5).color(p.fg_muted));
+                ui.add(
+                    TextEdit::singleline(&mut st.jornada.novo_lim_sem_ini)
+                        .font(egui::TextStyle::Monospace)
+                        .margin(egui::Margin::symmetric(6, 4))
+                        .desired_width(96.0)
+                        .hint_text("16/12/2026"),
+                );
+                ui.label(RichText::new("Fim:").size(11.5).color(p.fg_muted));
+                ui.add(
+                    TextEdit::singleline(&mut st.jornada.novo_lim_sem_fim)
+                        .font(egui::TextStyle::Monospace)
+                        .margin(egui::Margin::symmetric(6, 4))
+                        .desired_width(96.0)
+                        .hint_text("15/12/2027"),
+                );
+                ui.label(
+                    RichText::new("Limite semanal:")
+                        .size(11.5)
+                        .color(p.fg_muted),
+                );
+                ui.add(
+                    TextEdit::singleline(&mut st.jornada.novo_lim_sem_horas)
+                        .font(egui::TextStyle::Monospace)
+                        .margin(egui::Margin::symmetric(6, 4))
+                        .desired_width(68.0)
+                        .hint_text("42:00"),
+                );
+                if secondary_button(ui, p, "+ Adicionar faixa").clicked() {
+                    st.adicionar_limite_semanal_periodo(usar_datas_contrato);
+                }
+            });
+        });
+    }
+}
+
 fn view_cartao_ponto(ui: &mut Ui, st: &mut AppState, p: Palette) {
     // 1. Parâmetros e atalhos de jornada
     section_frame(p).show(ui, |ui| {
@@ -3519,7 +3928,7 @@ fn view_cartao_ponto(ui: &mut Ui, st: &mut AppState, p: Palette) {
         });
 
         ui.add_space(8.0);
-        ui.columns(5, |c| {
+        ui.columns(3, |c| {
             input_field(
                 &mut c[0],
                 p,
@@ -3536,23 +3945,7 @@ fn view_cartao_ponto(ui: &mut Ui, st: &mut AppState, p: Palette) {
                 "2026-01-31",
                 true,
             );
-            input_field(
-                &mut c[2],
-                p,
-                "Limite diário (HH:MM)",
-                &mut st.jornada.limite_diario_min,
-                "08:00",
-                true,
-            );
-            input_field(
-                &mut c[3],
-                p,
-                "Limite semanal (HH:MM)",
-                &mut st.jornada.limite_semanal_min,
-                "44:00",
-                true,
-            );
-            c[4].vertical(|ui| {
+            c[2].vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 field_label(ui, p, "Escala");
                 egui::ComboBox::from_id_salt("jorn_escala_cb")
@@ -3570,6 +3963,9 @@ fn view_cartao_ponto(ui: &mut Ui, st: &mut AppState, p: Palette) {
                     });
             });
         });
+
+        ui.add_space(8.0);
+        render_jornada_limites_bloco(ui, st, p, "jorn", false);
 
         // Fechamento do cartão de ponto (16 a 15, 21 a 20, 26 a 25 ou qualquer dia 1..31)
         ui.add_space(6.0);
@@ -3740,7 +4136,7 @@ fn view_cartao_ponto(ui: &mut Ui, st: &mut AppState, p: Palette) {
             ui.add_space(6.0);
             inline_panel(p).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.columns(4, |c| {
+                ui.columns(3, |c| {
                     c[0].vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
                         field_label(ui, p, "Intervalo intrajornada (art. 71, § 4º)");
@@ -3776,14 +4172,6 @@ fn view_cartao_ponto(ui: &mut Ui, st: &mut AppState, p: Palette) {
                         "Tolerância diária (min)",
                         &mut st.jornada.tol_diaria_min,
                         "10",
-                        true,
-                    );
-                    input_field(
-                        &mut c[3],
-                        p,
-                        "Divisor das verbas",
-                        &mut st.jornada.divisor_verbas,
-                        "220",
                         true,
                     );
                 });

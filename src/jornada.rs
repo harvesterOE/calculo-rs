@@ -38,6 +38,209 @@ fn dia_fechamento_padrao() -> u8 {
     31
 }
 
+/// Data de início da transição legislativa da jornada semanal (44h → 42h).
+pub const DATA_TRANSICAO_42H: (i32, u32, u32) = (2026, 12, 16);
+/// Data de início da regra geral de 40h semanais (42h → 40h).
+pub const DATA_REGRA_40H: (i32, u32, u32) = (2027, 12, 16);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiteSemanalOpcao {
+    #[default]
+    Horas44Anterior,
+    Horas42Transicao2026,
+    Horas40Regra2027,
+    Horas36,
+    Horas30,
+    Personalizado,
+    SemLimiteSemanal,
+}
+
+impl LimiteSemanalOpcao {
+    pub const TODAS: [Self; 7] = [
+        Self::Horas44Anterior,
+        Self::Horas42Transicao2026,
+        Self::Horas40Regra2027,
+        Self::Horas36,
+        Self::Horas30,
+        Self::Personalizado,
+        Self::SemLimiteSemanal,
+    ];
+
+    pub fn rotulo(self) -> &'static str {
+        match self {
+            Self::Horas44Anterior => "44 horas | Regime anterior",
+            Self::Horas42Transicao2026 => "42 horas | Transição de 16/12/2026",
+            Self::Horas40Regra2027 => "40 horas | Regra geral a partir de 16/12/2027",
+            Self::Horas36 => "36 horas",
+            Self::Horas30 => "30 horas",
+            Self::Personalizado => "Personalizado",
+            Self::SemLimiteSemanal => "Sem limite semanal",
+        }
+    }
+
+    pub fn rotulo_curto(self) -> &'static str {
+        match self {
+            Self::Horas44Anterior => "44 horas",
+            Self::Horas42Transicao2026 => "42 horas",
+            Self::Horas40Regra2027 => "40 horas",
+            Self::Horas36 => "36 horas",
+            Self::Horas30 => "30 horas",
+            Self::Personalizado => "Personalizado",
+            Self::SemLimiteSemanal => "Sem limite semanal",
+        }
+    }
+
+    pub fn minutos_fixos(self) -> Option<u32> {
+        match self {
+            Self::Horas44Anterior => Some(2640),
+            Self::Horas42Transicao2026 => Some(2520),
+            Self::Horas40Regra2027 => Some(2400),
+            Self::Horas36 => Some(2160),
+            Self::Horas30 => Some(1800),
+            Self::Personalizado => None,
+            Self::SemLimiteSemanal => Some(0),
+        }
+    }
+
+    pub fn hhmm_padrao(self) -> Option<&'static str> {
+        match self {
+            Self::Horas44Anterior => Some("44:00"),
+            Self::Horas42Transicao2026 => Some("42:00"),
+            Self::Horas40Regra2027 => Some("40:00"),
+            Self::Horas36 => Some("36:00"),
+            Self::Horas30 => Some("30:00"),
+            Self::Personalizado => None,
+            Self::SemLimiteSemanal => Some("00:00"),
+        }
+    }
+
+    pub fn de_minutos(mins: u32) -> Self {
+        match mins {
+            0 => Self::SemLimiteSemanal,
+            1800 => Self::Horas30,
+            2160 => Self::Horas36,
+            2400 => Self::Horas40Regra2027,
+            2520 => Self::Horas42Transicao2026,
+            2640 => Self::Horas44Anterior,
+            _ => Self::Personalizado,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExcecaoLimiteSemanal {
+    /// Data inicial da vigência do limite semanal (AAAA-MM-DD ou DD/MM/AAAA).
+    pub inicio: String,
+    /// Data final da vigência do limite semanal (AAAA-MM-DD ou DD/MM/AAAA).
+    pub fim: String,
+    /// Limite semanal em minutos vigente nesse período (ex.: 2640 = 44h, 2520 = 42h, 2400 = 40h, 0 = sem limite).
+    pub limite_semanal_minutos: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnaliseLimiteSemanal {
+    pub inicio: NaiveDate,
+    pub fim: NaiveDate,
+    pub opcao_sugerida: LimiteSemanalOpcao,
+    pub atravessa_mudanca: bool,
+    pub marcos_atravessados: Vec<NaiveDate>,
+    pub faixas_sugeridas: Vec<ExcecaoLimiteSemanal>,
+}
+
+/// Analisa as datas do contrato ou do período apurado e sugere o limite semanal legal vigente,
+/// detectando travessias das datas de transição legislativa (16/12/2026 e 16/12/2027).
+pub fn analisar_limite_semanal_periodo(inicio: NaiveDate, fim: NaiveDate) -> AnaliseLimiteSemanal {
+    let (ini, end) = if fim < inicio {
+        (fim, inicio)
+    } else {
+        (inicio, fim)
+    };
+    let d42 = NaiveDate::from_ymd_opt(
+        DATA_TRANSICAO_42H.0,
+        DATA_TRANSICAO_42H.1,
+        DATA_TRANSICAO_42H.2,
+    )
+    .unwrap();
+    let d40 =
+        NaiveDate::from_ymd_opt(DATA_REGRA_40H.0, DATA_REGRA_40H.1, DATA_REGRA_40H.2).unwrap();
+    let fim_44 = d42 - Days::new(1);
+    let fim_42 = d40 - Days::new(1);
+
+    let mut marcos = Vec::new();
+    if ini < d42 && end >= d42 {
+        marcos.push(d42);
+    }
+    if ini < d40 && end >= d40 {
+        marcos.push(d40);
+    }
+
+    let mut faixas = Vec::new();
+    if ini <= fim_44 {
+        let f_end = end.min(fim_44);
+        if ini <= f_end {
+            faixas.push(ExcecaoLimiteSemanal {
+                inicio: ini.to_string(),
+                fim: f_end.to_string(),
+                limite_semanal_minutos: 2640,
+            });
+        }
+    }
+    if ini <= fim_42 && end >= d42 {
+        let f_ini = ini.max(d42);
+        let f_end = end.min(fim_42);
+        if f_ini <= f_end {
+            faixas.push(ExcecaoLimiteSemanal {
+                inicio: f_ini.to_string(),
+                fim: f_end.to_string(),
+                limite_semanal_minutos: 2520,
+            });
+        }
+    }
+    if end >= d40 {
+        let f_ini = ini.max(d40);
+        if f_ini <= end {
+            faixas.push(ExcecaoLimiteSemanal {
+                inicio: f_ini.to_string(),
+                fim: end.to_string(),
+                limite_semanal_minutos: 2400,
+            });
+        }
+    }
+
+    let opcao_sugerida = if end < d42 {
+        LimiteSemanalOpcao::Horas44Anterior
+    } else if ini >= d40 {
+        LimiteSemanalOpcao::Horas40Regra2027
+    } else if ini >= d42 && end < d40 {
+        LimiteSemanalOpcao::Horas42Transicao2026
+    } else if end >= d40 {
+        LimiteSemanalOpcao::Horas40Regra2027
+    } else {
+        LimiteSemanalOpcao::Horas42Transicao2026
+    };
+
+    AnaliseLimiteSemanal {
+        inicio: ini,
+        fim: end,
+        opcao_sugerida,
+        atravessa_mudanca: !marcos.is_empty(),
+        marcos_atravessados: marcos,
+        faixas_sugeridas: faixas,
+    }
+}
+
+/// Versão por texto flexível (`AAAA-MM-DD` ou `DD/MM/AAAA`) de [`analisar_limite_semanal_periodo`].
+pub fn analisar_limite_semanal_datas(inicio: &str, fim: &str) -> Option<AnaliseLimiteSemanal> {
+    let ini = parse_data_flex(inicio)?;
+    let end = parse_data_flex(fim)?;
+    if end < ini {
+        return None;
+    }
+    Some(analisar_limite_semanal_periodo(ini, end))
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EscalaJornada {
@@ -121,6 +324,10 @@ pub struct ApuracaoJornada {
     /// Limite normal semanal em minutos (padrão 2640 = 44h; informe 0 para não aplicar limite semanal).
     #[serde(default = "lim_semanal")]
     pub limite_semanal_minutos: u32,
+    /// Limites semanais distintos por período (ex.: transição 44h -> 42h em 16/12/2026 -> 40h em 16/12/2027).
+    /// Mantém o limite diário e o divisor salarial independentes.
+    #[serde(default)]
+    pub limites_semanais_por_periodo: Vec<ExcecaoLimiteSemanal>,
     /// Tolerância por batida em minutos (art. 58, § 1º, CLT — padrão 5).
     #[serde(default = "tol_batida")]
     pub tolerancia_batida_min: u32,
@@ -548,6 +755,33 @@ pub fn apurar_com_pacote(p: &ApuracaoJornada, pacote: Option<&Pacote>) -> Result
         excecoes_fech.push((a, b, ex.dia_fechamento_mes));
     }
 
+    let mut excecoes_lim_sem: Vec<(NaiveDate, NaiveDate, u32)> = Vec::new();
+    for (idx, ex) in p.limites_semanais_por_periodo.iter().enumerate() {
+        let a = parse_data_flex(&ex.inicio).ok_or_else(|| {
+            format!(
+                "limites_semanais_por_periodo[{idx}].inicio: data inválida '{}'",
+                ex.inicio
+            )
+        })?;
+        let b = parse_data_flex(&ex.fim).ok_or_else(|| {
+            format!(
+                "limites_semanais_por_periodo[{idx}].fim: data inválida '{}'",
+                ex.fim
+            )
+        })?;
+        if b < a {
+            return Err(format!(
+                "limites_semanais_por_periodo[{idx}]: fim anterior a inicio"
+            ));
+        }
+        if ex.limite_semanal_minutos > 10_080 {
+            return Err(format!(
+                "limites_semanais_por_periodo[{idx}].limite_semanal_minutos: excede 168 horas"
+            ));
+        }
+        excecoes_lim_sem.push((a, b, ex.limite_semanal_minutos));
+    }
+
     let mut feriados: BTreeSet<NaiveDate> = BTreeSet::new();
     for f in &p.feriados {
         if let Some(d) = parse_data_flex(f) {
@@ -811,12 +1045,24 @@ pub fn apurar_com_pacote(p: &ApuracaoJornada, pacote: Option<&Pacote>) -> Result
             }
         }
 
+        // Aloca ajustes semanais na competência do último dia útil da semana
+        let ultima_data = idxs.last().map(|&i| dias_proc[i].data).unwrap_or(ini);
+        let lim_sem_semana = if !excecoes_lim_sem.is_empty() {
+            excecoes_lim_sem
+                .iter()
+                .find(|(a, b, _)| ultima_data >= *a && ultima_data <= *b)
+                .map(|(_, _, mins)| D::from(*mins))
+                .unwrap_or_else(|| lim_sem.clone())
+        } else {
+            lim_sem.clone()
+        };
+
         // Apuração semanal (sem bis in idem com as horas extras diárias)
-        let (extra_sem_adicional, s85_converter) = if lim_sem > D::zero() {
+        let (extra_sem_adicional, s85_converter) = if lim_sem_semana > D::zero() {
             if p.aplicar_sumula_85 {
                 // Súmula 85, IV: acima do limite semanal -> HE integral;
                 // excedentes diários que ficaram dentro do limite semanal -> apenas adicional!
-                let exc_semanal_total = (&soma_trab_util - &lim_sem).max(D::zero());
+                let exc_semanal_total = (&soma_trab_util - &lim_sem_semana).max(D::zero());
                 let exc_semanal_efetivo = if exc_semanal_total <= tol_dia {
                     D::zero()
                 } else {
@@ -828,7 +1074,7 @@ pub fn apurar_com_pacote(p: &ApuracaoJornada, pacote: Option<&Pacote>) -> Result
                     (&exc_semanal_efetivo - &soma_he50_dia, D::zero())
                 }
             } else {
-                let exc_sem = (&soma_norm_util - &lim_sem).max(D::zero());
+                let exc_sem = (&soma_norm_util - &lim_sem_semana).max(D::zero());
                 let exc_ef = if exc_sem <= tol_dia {
                     D::zero()
                 } else {
@@ -840,7 +1086,6 @@ pub fn apurar_com_pacote(p: &ApuracaoJornada, pacote: Option<&Pacote>) -> Result
             (D::zero(), D::zero())
         };
 
-        // Aloca ajustes semanais na competência do último dia útil da semana
         let ultima_comp = idxs
             .last()
             .map(|&i| dias_proc[i].comp.clone())
@@ -906,6 +1151,22 @@ pub fn apurar_com_pacote(p: &ApuracaoJornada, pacote: Option<&Pacote>) -> Result
         })
         .collect();
 
+    let analise_sem = analisar_limite_semanal_periodo(ini, fim);
+    let mut avisos: Vec<String> = Vec::new();
+    if analise_sem.atravessa_mudanca && p.limites_semanais_por_periodo.is_empty() {
+        let marcos_txt: Vec<String> = analise_sem
+            .marcos_atravessados
+            .iter()
+            .map(|d| d.format("%d/%m/%Y").to_string())
+            .collect();
+        avisos.push(format!(
+            "O período ({} a {}) atravessa mudança legislativa do limite semanal em {}. Revise limites_semanais_por_periodo (mantendo limite diário e divisor salarial independentes).",
+            ini.format("%d/%m/%Y"),
+            fim.format("%d/%m/%Y"),
+            marcos_txt.join(" e "),
+        ));
+    }
+
     let mut resp = json!({
         "inicio": ini.to_string(),
         "fim": fim.to_string(),
@@ -914,6 +1175,7 @@ pub fn apurar_com_pacote(p: &ApuracaoJornada, pacote: Option<&Pacote>) -> Result
             "dia_fechamento_mes": p.dia_fechamento_mes,
             "limite_diario_min": p.limite_diario_minutos,
             "limite_semanal_min": p.limite_semanal_minutos,
+            "limites_semanais_por_periodo": p.limites_semanais_por_periodo,
             "tolerancia_diaria_min": p.tolerancia_diaria_min,
             "sumula_85_iv": p.aplicar_sumula_85,
             "hora_noturna_reduzida": p.apurar_hora_noturna,
@@ -921,6 +1183,7 @@ pub fn apurar_com_pacote(p: &ApuracaoJornada, pacote: Option<&Pacote>) -> Result
             "intrajornada": p.regra_intrajornada,
             "interjornada_art_66": p.apurar_interjornada,
         },
+        "avisos": avisos,
         "totais": total.to_json(None),
         "meses": meses,
         "escopo": "Apuração de cartão de ponto e jornada em aritmética decimal exata. Os totais mensais podem ser lançados diretamente como verbas em calcular/horas_extras."
@@ -1055,5 +1318,105 @@ mod tests {
             competencia_por_fechamento(NaiveDate::from_ymd_opt(2026, 2, 28).unwrap(), 30, &[]),
             "2026-02"
         );
+    }
+
+    #[test]
+    fn sugestao_e_transicao_legislativa_do_limite_semanal() {
+        assert_eq!(
+            LimiteSemanalOpcao::Horas44Anterior.rotulo(),
+            "44 horas | Regime anterior"
+        );
+        assert_eq!(
+            LimiteSemanalOpcao::Horas42Transicao2026.rotulo(),
+            "42 horas | Transição de 16/12/2026"
+        );
+        assert_eq!(
+            LimiteSemanalOpcao::Horas40Regra2027.rotulo(),
+            "40 horas | Regra geral a partir de 16/12/2027"
+        );
+        assert_eq!(
+            LimiteSemanalOpcao::SemLimiteSemanal.minutos_fixos(),
+            Some(0)
+        );
+
+        // 1. Integralmente no regime anterior (< 16/12/2026) -> 44h sem alerta de transição
+        let a44 = analisar_limite_semanal_datas("2025-01-10", "2026-12-15").unwrap();
+        assert_eq!(a44.opcao_sugerida, LimiteSemanalOpcao::Horas44Anterior);
+        assert!(!a44.atravessa_mudanca);
+        assert_eq!(a44.faixas_sugeridas.len(), 1);
+        assert_eq!(a44.faixas_sugeridas[0].limite_semanal_minutos, 2640);
+
+        // 2. Integralmente na transição (16/12/2026..15/12/2027) -> 42h sem alerta de transição
+        let a42 = analisar_limite_semanal_datas("2026-12-16", "2027-08-31").unwrap();
+        assert_eq!(a42.opcao_sugerida, LimiteSemanalOpcao::Horas42Transicao2026);
+        assert!(!a42.atravessa_mudanca);
+        assert_eq!(a42.faixas_sugeridas.len(), 1);
+        assert_eq!(a42.faixas_sugeridas[0].limite_semanal_minutos, 2520);
+
+        // 3. Integralmente a partir de 16/12/2027 -> 40h sem alerta de transição
+        let a40 = analisar_limite_semanal_datas("2028-01-01", "2028-12-31").unwrap();
+        assert_eq!(a40.opcao_sugerida, LimiteSemanalOpcao::Horas40Regra2027);
+        assert!(!a40.atravessa_mudanca);
+        assert_eq!(a40.faixas_sugeridas.len(), 1);
+        assert_eq!(a40.faixas_sugeridas[0].limite_semanal_minutos, 2400);
+
+        // 4. Atravessando ambos os marcos (2026-06-01 a 2028-03-31) -> alerta + 3 faixas
+        let cross = analisar_limite_semanal_datas("2026-06-01", "2028-03-31").unwrap();
+        assert!(cross.atravessa_mudanca);
+        assert_eq!(cross.marcos_atravessados.len(), 2);
+        assert_eq!(cross.faixas_sugeridas.len(), 3);
+        assert_eq!(cross.faixas_sugeridas[0].fim, "2026-12-15");
+        assert_eq!(cross.faixas_sugeridas[0].limite_semanal_minutos, 2640);
+        assert_eq!(cross.faixas_sugeridas[1].inicio, "2026-12-16");
+        assert_eq!(cross.faixas_sugeridas[1].fim, "2027-12-15");
+        assert_eq!(cross.faixas_sugeridas[1].limite_semanal_minutos, 2520);
+        assert_eq!(cross.faixas_sugeridas[2].inicio, "2027-12-16");
+        assert_eq!(cross.faixas_sugeridas[2].limite_semanal_minutos, 2400);
+    }
+
+    #[test]
+    fn limites_semanais_por_periodo_mantem_limite_diario_independente() {
+        // Duas semanas com 43h cada (Seg-Sex 8h + Sáb 3h; nenhum dia excede 8h diárias):
+        // Semana 1 (07/12..12/12/2026, sob 44h): 0h extras
+        // Semana 2 (14/12..19/12/2026, fecha após 16/12/2026 sob 42h): 1h extra semanal!
+        let mut r = req_base("2026-12-07", "2026-12-19", &[]);
+        r.limite_diario_minutos = 480; // 8h diário independente
+        r.limite_semanal_minutos = 2640;
+        r.limites_semanais_por_periodo = vec![
+            ExcecaoLimiteSemanal {
+                inicio: "2026-12-01".into(),
+                fim: "2026-12-15".into(),
+                limite_semanal_minutos: 2640,
+            },
+            ExcecaoLimiteSemanal {
+                inicio: "2026-12-16".into(),
+                fim: "2026-12-31".into(),
+                limite_semanal_minutos: 2520,
+            },
+        ];
+        r.csv_marcacoes = Some(
+            "07/12/2026;08:00;12:00;13:00;17:00\n\
+             08/12/2026;08:00;12:00;13:00;17:00\n\
+             09/12/2026;08:00;12:00;13:00;17:00\n\
+             10/12/2026;08:00;12:00;13:00;17:00\n\
+             11/12/2026;08:00;12:00;13:00;17:00\n\
+             12/12/2026;08:00;11:00\n\
+             14/12/2026;08:00;12:00;13:00;17:00\n\
+             15/12/2026;08:00;12:00;13:00;17:00\n\
+             16/12/2026;08:00;12:00;13:00;17:00\n\
+             17/12/2026;08:00;12:00;13:00;17:00\n\
+             18/12/2026;08:00;12:00;13:00;17:00\n\
+             19/12/2026;08:00;11:00"
+                .into(),
+        );
+        let out = apurar_com_pacote(&r, None).unwrap();
+        assert_eq!(out["totais"]["horas_extras_50"], "1");
+        assert!(out["avisos"].as_array().unwrap().is_empty());
+
+        // Sem limites_semanais_por_periodo, cruzar 16/12/2026 deve emitir aviso para revisão
+        r.limites_semanais_por_periodo.clear();
+        let out_sem = apurar_com_pacote(&r, None).unwrap();
+        assert_eq!(out_sem["totais"]["horas_extras_50"], "0");
+        assert_eq!(out_sem["avisos"].as_array().unwrap().len(), 1);
     }
 }

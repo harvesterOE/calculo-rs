@@ -14,6 +14,7 @@ use crate::{
     encargos::{PeriodoAliquotaEmpregador, PeriodoSimples, TipoAliquotaEmpregador},
     fechamento::{DevedorItem, ItemHonorarioFechamento, ItemMultaFechamento},
     indices::{FaseJuros, TipoJuros},
+    jornada::{ExcecaoLimiteSemanal, LimiteSemanalOpcao},
     motor::Resultado,
     pjc_export::{CAPITAIS_PJECALC, ExcecaoCargaHorariaPjc, FeriasPjc, PeriodoDatasPjc},
 };
@@ -79,6 +80,12 @@ pub struct ProcessoImportado {
 fn dia_fechamento_padrao() -> u8 {
     31
 }
+fn lim_diario_padrao() -> String {
+    "08:00".into()
+}
+fn lim_semanal_padrao() -> String {
+    "44:00".into()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContratoImportado {
@@ -97,6 +104,16 @@ pub struct ContratoImportado {
     pub faltas_csv: String,
     #[serde(default = "dia_fechamento_padrao")]
     pub dia_fechamento_mes: u8,
+    #[serde(default)]
+    pub limite_semanal_opcao: LimiteSemanalOpcao,
+    #[serde(default = "lim_semanal_padrao")]
+    pub limite_semanal_personalizado: String,
+    #[serde(default)]
+    pub limite_semanal_confirmado: bool,
+    #[serde(default = "lim_diario_padrao")]
+    pub limite_diario: String,
+    #[serde(default)]
+    pub limites_semanais_por_periodo: Vec<ExcecaoLimiteSemanal>,
     #[serde(default)]
     pub excecoes_carga_horaria: Vec<ExcecaoCargaHorariaPjc>,
     #[serde(default)]
@@ -122,6 +139,11 @@ impl Default for ContratoImportado {
             feriados_csv: String::new(),
             faltas_csv: String::new(),
             dia_fechamento_mes: 31,
+            limite_semanal_opcao: LimiteSemanalOpcao::Horas44Anterior,
+            limite_semanal_personalizado: "44:00".into(),
+            limite_semanal_confirmado: false,
+            limite_diario: "08:00".into(),
+            limites_semanais_por_periodo: Vec::new(),
             excecoes_carga_horaria: Vec::new(),
             excecoes_sabado: Vec::new(),
             ferias_periodos: Vec::new(),
@@ -1712,6 +1734,11 @@ fn importar_pjc_bytes(bytes: &[u8]) -> Resultado<CalculoImportado> {
         feriados_csv: String::new(),
         faltas_csv: String::new(),
         dia_fechamento_mes: st.dia_fechamento_mes.unwrap_or(31),
+        limite_semanal_opcao: LimiteSemanalOpcao::Horas44Anterior,
+        limite_semanal_personalizado: "44:00".into(),
+        limite_semanal_confirmado: false,
+        limite_diario: "08:00".into(),
+        limites_semanais_por_periodo: Vec::new(),
         excecoes_carga_horaria: st.excecoes_ch,
         excecoes_sabado: st.excecoes_sab,
         ferias_periodos: Vec::new(),
@@ -1980,6 +2007,11 @@ pub fn importar_json_valor(data: &Value) -> Resultado<CalculoImportado> {
                 .and_then(|n| u8::try_from(n).ok())
                 .filter(|d| (1..=31).contains(d))
                 .unwrap_or(31),
+            limite_semanal_opcao: LimiteSemanalOpcao::Horas44Anterior,
+            limite_semanal_personalizado: "44:00".into(),
+            limite_semanal_confirmado: false,
+            limite_diario: "08:00".into(),
+            limites_semanais_por_periodo: Vec::new(),
             excecoes_carga_horaria: Vec::new(),
             excecoes_sabado: Vec::new(),
             ferias_periodos: Vec::new(),
